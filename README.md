@@ -386,6 +386,9 @@ Override the state folder with `--state-dir` or `manifest.toml`'s `[paths]`.
 
 ## Troubleshooting
 
+**Windows SmartScreen says "Unknown publisher" / "Windows protected your PC".**
+Because this is a free, open-source project, the executable is not signed with a paid commercial certificate. When you download `dotctl.exe`, click **"More info"** and then **"Run anyway"**. You can also verify the file's SHA-256 checksum against the one provided in the release notes.
+
 **"Already up to date" but I want to redo it.**
 Delete the target file and run apply again, or run `dotctl backup restore <id>`.
 
