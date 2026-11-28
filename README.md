@@ -57,7 +57,7 @@ You need Go **1.26 or newer** to build it. There are no official downloads yet.
 **Linux or Windows, one command build:**
 
 ```sh
-git clone <repository-url>
+git clone https://github.com/Kifoks/dotctl.git
 cd dotctl
 go build -o dotctl ./cmd/dotctl
 ```
