@@ -1,155 +1,458 @@
 # dotctl
 
-Declarative dotfiles and system packages for **Linux and Windows** (amd64 and
-arm64), in one static binary. dotctl replaces the chezmoi + GNU Stow combo with
-automatic discovery, a reviewable manifest, age-encrypted secrets, and a
-dry-run that shows real diffs.
+**dotctl copies your settings to every computer you use, and installs your
+programs, from one file you keep in git.**
 
-- `dotctl scan` finds shell, git, editor, SSH, and Windows Terminal configs plus
-  installed package managers (apt, cargo, npm, winget, scoop, choco) and writes
-  a `manifest.toml`.
-- `dotctl apply` converges the machine: templates rendered, secrets decrypted,
-  backups taken, packages installed, everything idempotent.
-- `dotctl apply --dry-run` prints a unified diff and touches nothing.
-- Secrets live in the public repo only as age ciphertext (X25519 or a
-  passphrase).
-- macOS, Homebrew, and 32-bit targets are not supported, by design.
+That is the whole idea. One list. Many computers. No clicking around.
 
-## Build
+> Status: early but working. Linux and Windows only. No macOS. No Homebrew.
 
-Requires Go 1.26+.
+---
+
+## The problem, in plain words
+
+Every computer has settings files. Your shell settings. Your git name. Your
+editor settings. They live in hidden files like `.gitconfig` and `.bashrc`.
+
+On computer A you set everything up. On computer B you have to do it again. Then
+again on computer C. And you forget which ones you changed.
+
+dotctl fixes that:
+
+1. You write down **what you want** in a file called `manifest.toml`.
+2. You put that file in a git repo (your "dotfiles repo").
+3. On any computer you run `dotctl apply`. dotctl makes the computer match the
+   list. Every time. Only changes what is wrong.
+
+Think of it like a recipe. The recipe is in git. `dotctl apply` is the cook.
+
+---
+
+## What dotctl can do
+
+| It can... | How |
+| --- | --- |
+| Find your settings for you | `dotctl scan` looks in the usual places and writes the list |
+| Copy settings into place | `dotctl apply` |
+| Show changes before doing anything | `dotctl apply --dry-run` prints a diff |
+| Keep backups before overwriting | automatic, stored in your dotctl state folder |
+| Keep secrets in a public repo | encrypts them with [age](https://age-encryption.org) |
+| Install programs | apt, cargo, npm (Linux); winget, scoop, choco, cargo, npm (Windows) |
+| Use different settings at work and at home | profiles |
+| Fill in values per computer | tiny template engine |
+
+It does **not**:
+
+- work on macOS or FreeBSD (on purpose, no Homebrew support),
+- sync between computers by itself (git does that),
+- have a GUI,
+- manage system services or daemons.
+
+---
+
+## Install
+
+You need Go **1.26 or newer** to build it. There are no official downloads yet.
+
+**Linux or Windows, one command build:**
 
 ```sh
-make build          # .dist/dotctl (host)
-make test           # unit tests
-make cross          # linux/windows x amd64/arm64
+git clone <repository-url>
+cd dotctl
+go build -o dotctl ./cmd/dotctl
 ```
 
-Or directly:
+On Windows the file is `dotctl.exe`.
+
+**All four supported targets at once** (Linux/Windows × amd64/arm64):
 
 ```sh
-CGO_ENABLED=0 go build -o dotctl ./cmd/dotctl
+make cross
 ```
 
-## Quick start
+The result is in `.dist/`. The binary is static. It needs nothing else installed
+to run.
+
+---
+
+## Five-minute start
+
+### 1. Make a repo folder
 
 ```sh
-mkdir ~/dotfiles && cd ~/dotfiles
-dotctl init                 # manifest.toml, .gitignore, age key
-dotctl scan --review        # see what would be adopted
-dotctl scan --write         # write the merged manifest
-# copy the detected files into the repo under the proposed source paths
-dotctl apply --dry-run
-dotctl apply --yes
+mkdir ~/dotfiles
+cd ~/dotfiles
 ```
 
-Minimal manifest:
+### 2. Create the skeleton
+
+```sh
+dotctl init
+```
+
+This creates:
+
+- `manifest.toml` — your list
+- `.gitignore` — so secret keys never land in git
+- an age key — your secret key for decrypting secrets
+
+### 3. Look at what dotctl found
+
+```sh
+dotctl scan --review
+```
+
+Nothing is written yet. This prints a diff of the `manifest.toml` dotctl *would*
+write. Read it. Delete lines you do not want.
+
+### 4. Write the list
+
+```sh
+dotctl scan --write
+```
+
+This backs up the old manifest and writes the new one.
+
+Now copy the real files into the repo, into the folders the manifest suggests.
+For example, if the manifest says:
 
 ```toml
+source = "git/gitconfig"
+target = "${HOME}/.gitconfig"
+```
+
+then copy `~/.gitconfig` to `dotfiles/git/gitconfig`.
+
+> `scan` points at files. It does not move or copy them for you. You stay in
+> control of what enters the repo.
+
+### 5. Preview the result
+
+```sh
+dotctl apply --dry-run
+```
+
+Read the diff. It shows exactly what would change. Nothing has changed yet.
+
+### 6. Do it
+
+```sh
+dotctl apply
+```
+
+dotctl backs up anything it replaces, writes the files, and remembers what it
+did in a small state file.
+
+### 7. Check it is stable
+
+```sh
+dotctl apply
+```
+
+This second run should say `Already up to date.` That is idempotency: running it
+twice is the same as running it once.
+
+---
+
+## Your first `manifest.toml`
+
+Every line below is a piece of the list. Comments explain each part.
+
+```toml
+# The version of the manifest format. Always 1 for now.
 schema = 1
+
+# Which profile is active unless you say otherwise.
 default_profile = "personal"
 
+# Global behaviour.
 [settings]
-link_strategy = "copy"      # symlink | hardlink | copy | auto
+link_strategy = "copy"   # symlink | hardlink | copy | auto
+backup_keep = 10         # how many backup snapshots to keep
+
+# One block per file (or folder) you want dotctl to manage.
+[[dotfiles]]
+id = "gitconfig"                          # a name you choose
+source = "git/gitconfig.tmpl"             # file inside the repo
+target = "${HOME}/.gitconfig"             # where it goes on the computer
+templated = true                          # fill in {{ variables }}
+mode = "0644"                             # file permissions
+tags = ["git"]                            # optional label
 
 [[dotfiles]]
-id = "gitconfig"
-source = "git/gitconfig.tmpl"
-target = "${HOME}/.gitconfig"
-templated = true
+id = "bashrc"
+source = "shell/bashrc"
+target = "${HOME}/.bashrc"
+mode = "0600"
 
+# Programs to install, grouped by package manager.
 [packages.apt]
-packages = ["git", "ripgrep"]
+packages = ["git", "ripgrep", "neovim"]
 
 [packages.winget]
 packages = ["Git.Git", "Microsoft.VisualStudioCode"]
 
+# Profiles let one machine differ from another.
+[profiles.personal]
+variables = { email = "me@example.com", editor = "nvim" }
+
 [profiles.work]
 extends = "personal"
-variables = { email = "me@corp.example" }
+variables = { email = "me@company.example", editor = "code" }
 ```
 
-`[packages.apt]` on Windows (or `[packages.winget]` on Linux) is not an error: the
-adapter reports `unsupported-os` and the entry is skipped with a warning.
+Run `dotctl apply --profile work` to use the work profile for one run. Run
+`dotctl profile use work` to make it the default.
+
+### Things you can write in `target`
+
+| You write | dotctl understands |
+| --- | --- |
+| `~/.gitconfig` | your home folder |
+| `${HOME}/.gitconfig` | the same thing on Linux |
+| `${USERPROFILE}/.gitconfig` | the same thing on Windows |
+| `${APPDATA}/Code/User/settings.json` | the Windows roaming app folder |
+| `/absolute/path` | exactly that path |
+
+Only Linux and Windows paths are understood. That is on purpose.
+
+---
 
 ## Commands
 
-| Command | Purpose |
-| --- | --- |
-| `init` | Repo skeleton, `.gitignore`, age identity |
-| `scan` | Detect configs and package managers; `--write`/`--review`/`--json` |
-| `apply` | Converge: files, templates, secrets, packages |
-| `apply --dry-run` / `diff` | Diff preview, no writes |
-| `status` | Drift report (`--json`) |
-| `manifest fmt` / `validate` | Canonical form, schema check |
-| `secret keygen/encrypt/decrypt/list/add` | age key and vault management |
-| `profile list/use` | Profile inspection and default switch |
-| `backup list/restore/prune` | Content-addressed snapshots |
-| `doctor` | Capabilities, package managers, key permissions, long paths |
+| Command | What it does | Safe? |
+| --- | --- | --- |
+| `dotctl init` | Makes a repo skeleton, `.gitignore`, and a key | yes |
+| `dotctl scan` | Finds configs and package managers | yes, reads only |
+| `dotctl scan --review` | Shows the manifest diff | yes |
+| `dotctl scan --write` | Writes the manifest (backs up the old one) | yes |
+| `dotctl apply --dry-run` | Shows what would change | yes, writes nothing |
+| `dotctl diff` | Same as `apply --dry-run` | yes |
+| `dotctl apply` | Changes the computer to match the list | use preview first |
+| `dotctl apply --check` | Exits 1 when changes are pending (for scripts) | yes |
+| `dotctl status` | Says what is out of date | yes |
+| `dotctl doctor` | Checks the machine: paths, links, package managers, keys | yes |
+| `dotctl manifest validate` | Checks `manifest.toml` for mistakes | yes |
+| `dotctl manifest fmt` | Rewrites `manifest.toml` in tidy order | yes |
+| `dotctl profile list` / `use` | Shows or switches profiles | yes |
+| `dotctl backup list` / `restore` / `prune` | Manages backups | yes |
+| `dotctl secret ...` | Makes keys, encrypts files, edits the vault | careful |
+| `dotctl completion bash` | Shell tab-completion | yes |
 
-Exit codes: `0` ok, `1` failure, `2` usage/manifest, `3` drift conflict,
-`4` partial package failure, `5` secret/key error, `6` unsupported OS.
+Useful flags:
 
-## Secrets
+- `--repo PATH` — the repo folder, when you are not standing in it.
+- `--profile NAME` — use a profile for one run.
+- `--json` — machine-readable output.
+- `--force` — overwrite files that somebody else changed.
+- `--keep` — leave those files alone instead.
+- `--offline` — never run package manager commands.
+- `-v` / `-q` — more or less output.
+
+Exit codes: `0` fine, `1` failed, `2` bad usage or manifest, `3` conflict,
+`4` some packages failed (only when `strict_packages = true`), `5` secret or key
+problem, `6` unsupported system.
+
+---
+
+## Secrets: a locked box inside your public repo
+
+Your repo is public. Your Wi-Fi password is not. So dotctl puts secrets in a
+locked box:
+
+- the box on disk is encrypted with **age** (keys + ChaCha20-Poly1305),
+- git only ever sees the locked box,
+- the key that opens it never goes into git.
+
+### A whole encrypted file
+
+```toml
+[[dotfiles]]
+id = "npmrc"
+source = "secrets/npmrc.age"     # encrypted in the repo
+target = "${HOME}/.npmrc"
+encrypted = true
+mode = "0600"
+```
+
+```sh
+dotctl secret encrypt secrets/npmrc.plain --out secrets/npmrc.age
+dotctl apply --dry-run      # dotctl decrypts in memory, shows the diff
+```
+
+### A named secret, used inside a template
 
 ```toml
 [secrets]
-identity_file = "${HOME}/.config/dotctl/age.key"   # or ${APPDATA}/dotctl/age.key
+identity_file = "${HOME}/.config/dotctl/age.key"   # Windows: ${APPDATA}/dotctl/age.key
 vault = "secrets/vault.age"
-recipients = ["age1..."]                            # public key only
+recipients = ["age1...your public key..."]
+
+[[secrets.refs]]
+name = "github_token"
 ```
 
-- Whole files: name the source `*.age` and set `encrypted = true`.
-- Vault: `dotctl secret add github_token --value ...`, then use
-  `{{ secret "github_token" }}` in a template.
-- Passphrase mode: `passphrase = true` and `DOTCTL_AGE_PASSWORD` in the
-  environment; there is no prompt yet (deliberate: scripts and CI stay
-  non-interactive).
-- The identity file, `*.age.key`, and plaintext vault variants are in the
-  generated `.gitignore`. Identity files must be mode `0600` on Linux (Windows
-  inherits the profile ACL; Go cannot report POSIX bits there).
-- Plaintext backups of secret-derived targets are off unless
-  `settings.backup_secret_targets = true`.
-
-## Platform notes
-
-- **Links.** `auto` picks symlink on Linux; on Windows it copies files and uses
-  a junction for directory trees (junctions need no elevation). Symlinks are
-  used only if the unprivileged probe succeeds (Developer Mode). `doctor`
-  reports every capability.
-- **Paths.** Internally normalized to `C:/Users/me/...`; `\\?\` prefixing kicks
-  in past 240 characters. `longPathAware` in the executable manifest is a
-  release-build step.
-- **Shells scanned.** Linux: `.bashrc`, `.bash_profile`, `.profile`,
-  `.bash_aliases`, `.zshrc`, `.zprofile`, `.zshenv`, fish, `inputrc`, tmux,
-  starship. Windows: PowerShell 7 / Windows PowerShell profiles (Documents
-  known folder), Git Bash profiles, `.wslconfig`, Windows Terminal settings.
-  WSL distro files are detected but never applied.
-- **Editors.** VS Code / Insiders / Cursor / VSCodium under `~/.config/...`
-  (Linux) or `%APPDATA%\...` (Windows); Neovim, Vim, JetBrains, Sublime, Zed.
-
-## Repository layout
-
-```
-cmd/dotctl            entry point
-internal/cli          commands and wiring
-internal/manifest     schema, validation, profile/OS resolution
-internal/path         typed paths, expansion, per-OS comparison keys
-internal/fs           FS interface, RealFS, DryRunFS decorator, memfs
-internal/platform     OS abstraction, shell/editor/SSH discovery
-internal/scan         detectors and manifest merge
-internal/apply        plan, diff, apply, backups, state, link strategies
-internal/crypto       age engine, keyring, vault
-internal/template     deterministic text/template engine
-internal/pkgmgr       adapter interface + apt/cargo/npm/winget/scoop/choco
+```sh
+dotctl secret add github_token --value "ghp_..."
+dotctl secret list
 ```
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and
-[STATUS.md](STATUS.md) for what is implemented and what is still missing.
+In a template:
 
-## Security
+```text
+machine github.com
+  password {{ secret "github_token" }}
+```
 
-dotctl protects secrets at rest in a public repo. It does not protect against a
-compromised machine, keyloggers, or memory inspection. `doctor` checks key
-permissions; `gitleaks` belongs in your CI. Never commit an identity file.
+### Passphrase instead of a key file
 
+```toml
+[secrets]
+passphrase = true
+```
+
+Then export `DOTCTL_AGE_PASSWORD` before running dotctl. It never prompts, so
+scripts and CI keep working.
+
+### Rules that keep you safe
+
+- Never commit `*.age.key`. `.gitignore` already covers it.
+- On Linux the key must be mode `0600` or dotctl refuses to use it.
+- Backups contain whatever dotctl replaced, including files rendered from secrets.
+  Treat the state folder as sensitive: it is not encrypted.
+- dotctl cannot protect you from a machine that is already compromised.
+
+---
+
+## How dotctl keeps you from making a mess
+
+**Preview first.** `apply --dry-run` goes through the same code path as a real
+apply, but every write lands in a fake filesystem layer that only records
+changes. Nothing on disk moves.
+
+**Backups.** Before dotctl replaces a file it saves the old bytes in a
+content-addressed store. `dotctl backup list` shows snapshots.
+`dotctl backup restore <id>` puts them back.
+
+**Drift detection.** dotctl remembers a fingerprint of every file it wrote. If
+somebody else edits that file later, dotctl says so and stops:
+
+```text
+conflict: ~/.gitconfig: modified by a third party since dotctl wrote it
+```
+
+Then you choose: `--force` to overwrite, `--keep` to keep your edit.
+
+**Idempotency.** Same content, same mode, same link → no work, no backup, no
+noise.
+
+---
+
+## Windows stuff you should know
+
+Windows is not Linux with a different wallpaper. dotctl handles the differences:
+
+| Thing | What dotctl does |
+| --- | --- |
+| `%APPDATA%` / `%LOCALAPPDATA%` | Resolves them properly, even when redirected |
+| Backslash paths | Normalizes to `C:/Users/you/...` internally |
+| 260-character path limit | Prefixes long paths with `\\?\` and warns in `doctor` |
+| Symlinks need Developer Mode | Default is **copy**; directory trees use a **junction** (no admin needed) |
+| `$PROFILE` | Finds PowerShell 7 and Windows PowerShell profiles in the Documents folder |
+| Winget/Scoop missing | Reports `cli-missing` with a hint, never crashes |
+| Case-insensitive names | Two entries pointing at the same path are rejected |
+
+Linux links default to symlinks, because Linux allows them without ceremony.
+
+`dotctl doctor` prints every one of these facts for your machine.
+
+---
+
+## Where things live
+
+dotctl keeps its memory (not your dotfiles) in:
+
+- **Linux:** `~/.local/state/dotctl/` (`state.json`, backups)
+- **Windows:** `%LOCALAPPDATA%\dotctl\` (`state.json`, backups)
+
+Config-ish things such as the age key:
+
+- **Linux:** `~/.config/dotctl/`
+- **Windows:** `%APPDATA%\dotctl\`
+
+Override the state folder with `--state-dir` or `manifest.toml`'s `[paths]`.
+
+---
+
+## Troubleshooting
+
+**"Already up to date" but I want to redo it.**
+Delete the target file and run apply again, or run `dotctl backup restore <id>`.
+
+**Windows says it cannot make a symlink.**
+Turn on Developer Mode, or use `link_strategy = "copy"` (the default). `doctor`
+explains which is available.
+
+**A package manager is missing.**
+That is not a crash. `dotctl apply` prints `cli-missing` with a hint and keeps
+going. Set `strict_packages = true` if you want it to fail instead.
+
+**"state lock held".**
+Another dotctl is running. Wait for it, then retry.
+
+**"drift" / "conflict".**
+Something edited a managed file after dotctl wrote it. `--force` overwrites,
+`--keep` preserves your edit.
+
+**I edited `manifest.toml` by hand and broke it.**
+`dotctl manifest validate` names the bad line and field. TOML is picky about
+quotes and table order.
+
+---
+
+## How the code is organised
+
+```
+cmd/dotctl          the program entry point
+internal/cli        commands and wiring
+internal/manifest   schema, validation, profiles, OS overlays
+internal/path       safe path handling for both OSes
+internal/fs         filesystem layer + fake layer for dry runs
+internal/platform   OS detection, shell/editor/SSH discovery
+internal/scan       detectors that build the manifest
+internal/apply      plan, diff, backup, state, link strategies
+internal/crypto     age encryption and the vault
+internal/template   small template engine
+internal/pkgmgr     package manager adapters
+pkg/dotctl          small stable API for embedding
+```
+
+Design details: [ARCHITECTURE.md](ARCHITECTURE.md).
+What is done and what is missing: [STATUS.md](STATUS.md).
+
+---
+
+## Development
+
+```sh
+go test ./...        # unit tests
+go vet ./...         # static checks
+make cross           # four target binaries
+```
+
+The test list includes: path expansion, manifest round-trips, profile
+resolution, dry-run isolation, apply idempotency, drift detection, backup
+restore, age round-trips, template rendering, scan merging, and package adapter
+behaviour with a fake command runner.
+
+---
+
+## Who this is for
+
+People who:
+
+- keep dotfiles in git,
+- use both Linux and Windows,
+- want one command instead of a pile of `cp` and `ln -s`,
+- want secrets safe in a public repo,
+- do not want to learn a new language to manage their config.
