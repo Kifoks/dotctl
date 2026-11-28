@@ -1,0 +1,414 @@
+package apply
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+
+	"github.com/dotctl/dotctl/internal/crypto"
+	"github.com/dotctl/dotctl/internal/fs"
+	"github.com/dotctl/dotctl/internal/manifest"
+	"github.com/dotctl/dotctl/internal/path"
+	"github.com/dotctl/dotctl/internal/platform"
+	"github.com/dotctl/dotctl/internal/template"
+)
+
+// ActionKind is a single filesystem operation.
+type ActionKind string
+
+// Action kinds.
+const (
+	ActionMkdir    ActionKind = "mkdir"
+	ActionWrite    ActionKind = "write"
+	ActionSymlink  ActionKind = "symlink"
+	ActionHardlink ActionKind = "hardlink"
+	ActionJunction ActionKind = "junction"
+	ActionRemove   ActionKind = "remove"
+	ActionChmod    ActionKind = "chmod"
+)
+
+// Action is one planned mutation.
+type Action struct {
+	Kind ActionKind
+	// EntryID is the manifest entry this action belongs to.
+	EntryID string
+	// StateKey is the state-store key for this target (entry id, or
+	// "id::rel" for files inside a tree).
+	StateKey string
+	Target   path.AbsPath
+	// LinkTo is the link target for link actions.
+	LinkTo path.AbsPath
+	// Content is the desired bytes for write actions.
+	Content []byte
+	Mode    os.FileMode
+	OldMode os.FileMode
+	Reason  string
+}
+
+// EntryPlan is the plan for one manifest entry.
+type EntryPlan struct {
+	Entry      manifest.Entry
+	Actions    []Action
+	Present    bool
+	Skip       bool
+	SkipReason string
+	Drift      bool
+	DriftNote  string
+	Notes      []string
+}
+
+// Plan is the full set of planned changes.
+type Plan struct {
+	Entries   []EntryPlan
+	Conflicts []string
+	Warnings  []string
+	// Force records that conflicts are to be overwritten, which changes how
+	// the diff is rendered.
+	Force bool
+}
+
+// Changed counts entries with at least one action.
+func (p *Plan) Changed() int {
+	n := 0
+	for _, e := range p.Entries {
+		if len(e.Actions) > 0 && !e.Skip {
+			n++
+		}
+	}
+	return n
+}
+
+// Empty reports whether nothing would change.
+func (p *Plan) Empty() bool { return p.Changed() == 0 }
+
+// Options controls planning and applying.
+type Options struct {
+	Force      bool
+	OnConflict string
+	OnlyIDs    []string
+	DryRun     bool
+	Strict     bool
+}
+
+// Engine plans and applies changes.
+type Engine struct {
+	FS      fs.FS
+	Repo    path.AbsPath
+	Home    path.AbsPath
+	OS      string
+	Arch    string
+	Host    string
+	User    string
+	Shell   string
+	IsWSL   bool
+	Profile string
+
+	Renderer template.Renderer
+	Crypto   *crypto.Engine
+	Vault    func(string) (string, error)
+	Caps     platform.Capabilities
+
+	State  *Store
+	Backup *Backup
+	Log    *slog.Logger
+	Env    func(string) string
+}
+
+// New builds an Engine.
+func New(cfg Engine) *Engine { return &cfg }
+
+func (e *Engine) log() *slog.Logger {
+	if e.Log != nil {
+		return e.Log
+	}
+	return slog.Default()
+}
+
+// Plan computes the actions needed to converge the entries.
+func (e *Engine) Plan(ctx context.Context, resolved *manifest.Resolved, opts Options) (*Plan, error) {
+	plan := &Plan{Force: opts.Force}
+	for _, entry := range resolved.Entries {
+		if len(opts.OnlyIDs) > 0 && !containsID(opts.OnlyIDs, entry.ID) {
+			continue
+		}
+		ep, err := e.planEntry(ctx, entry, resolved, opts)
+		if err != nil {
+			return nil, err
+		}
+		if ep.Drift {
+			plan.Conflicts = append(plan.Conflicts, entry.ID)
+		}
+		plan.Entries = append(plan.Entries, ep)
+	}
+	return plan, nil
+}
+
+func containsID(ids []string, id string) bool {
+	for _, v := range ids {
+		if v == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) planEntry(ctx context.Context, entry manifest.Entry, resolved *manifest.Resolved, opts Options) (EntryPlan, error) {
+	ep := EntryPlan{Entry: entry}
+
+	if entry.Requires.Admin && !e.Caps.Admin {
+		ep.Skip = true
+		ep.SkipReason = "requires admin/root"
+		return ep, nil
+	}
+	if entry.Requires.DevMode && !e.Caps.DeveloperMode {
+		ep.Skip = true
+		ep.SkipReason = "requires Windows Developer Mode"
+		return ep, nil
+	}
+
+	strategy, note := ChooseStrategy(entry.Link, entry.Kind, e.OS, e.Caps)
+	if note != "" {
+		ep.Notes = append(ep.Notes, note)
+	}
+
+	src := e.Repo.Join(entry.Source)
+	if entry.Kind == manifest.KindTree {
+		return e.planTree(ctx, entry, src, strategy, opts, ep)
+	}
+
+	content, err := e.renderEntry(ctx, entry, resolved)
+	if err != nil {
+		return ep, err
+	}
+	actions, err := e.planPath(ctx, entry, entry.ID, entry.Target, src, content, entry.Mode, strategy, opts, &ep)
+	if err != nil {
+		return ep, err
+	}
+	ep.Actions = actions
+	return ep, nil
+}
+
+func (e *Engine) planTree(ctx context.Context, entry manifest.Entry, src path.AbsPath, strategy Strategy, opts Options, ep EntryPlan) (EntryPlan, error) {
+	if entry.Templated || entry.Encrypted {
+		return ep, fmt.Errorf("dotfiles.%s: templated or encrypted trees are not supported", entry.ID)
+	}
+	info, err := e.FS.Lstat(ctx, src)
+	if err != nil {
+		return ep, fmt.Errorf("dotfiles.%s: source %s: %w", entry.ID, src, err)
+	}
+	if info.Kind != fs.KindDir {
+		return ep, fmt.Errorf("dotfiles.%s: source %s is not a directory", entry.ID, src)
+	}
+	if strategy != StrategyCopy && strategy != StrategyHardlink {
+		actions, err := e.planPath(ctx, entry, entry.ID, entry.Target, src, nil, entry.Mode, strategy, opts, &ep)
+		ep.Actions = actions
+		return ep, err
+	}
+	err = e.FS.WalkDir(ctx, src, func(p path.AbsPath, info fs.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := p.RelTo(src)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			targetDir := entry.Target
+			if _, err := e.FS.Lstat(ctx, targetDir); errors.Is(err, os.ErrNotExist) {
+				ep.Actions = append(ep.Actions, Action{Kind: ActionMkdir, EntryID: entry.ID, StateKey: entry.ID, Target: targetDir, Mode: 0o755})
+			}
+			return nil
+		}
+		target := entry.Target.Join(rel)
+		stateKey := entry.ID + "::" + string(rel)
+		switch info.Kind {
+		case fs.KindDir:
+			if _, err := e.FS.Lstat(ctx, target); errors.Is(err, os.ErrNotExist) {
+				ep.Actions = append(ep.Actions, Action{Kind: ActionMkdir, EntryID: entry.ID, StateKey: stateKey, Target: target, Mode: 0o755})
+			}
+			return nil
+		case fs.KindFile:
+			data, err := e.FS.ReadFile(ctx, p)
+			if err != nil {
+				return err
+			}
+			mode := entry.Mode
+			if mode == 0 {
+				mode = 0o644
+			}
+			actions, err := e.planPath(ctx, entry, stateKey, target, p, data, mode, strategy, opts, &ep)
+			ep.Actions = append(ep.Actions, actions...)
+			return err
+		default:
+			ep.Notes = append(ep.Notes, "skipped non-regular file "+p.String())
+			return nil
+		}
+	})
+	return ep, err
+}
+
+// planPath plans one file or link target.
+func (e *Engine) planPath(ctx context.Context, entry manifest.Entry, stateKey string, target, linkTo path.AbsPath, content []byte, mode os.FileMode, strategy Strategy, opts Options, ep *EntryPlan) ([]Action, error) {
+	actual, statErr := e.FS.Lstat(ctx, target)
+	present := statErr == nil
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return nil, statErr
+	}
+	ep.Present = ep.Present || present
+
+	var mkdirs []Action
+	if !present {
+		mkdirs = e.mkdirActions(ctx, target.Dir(), entry.ID, stateKey)
+	} else if actual.Kind == fs.KindSymlink {
+		// Replacing a link: back it up, then remove.
+	}
+
+	switch strategy {
+	case StrategySymlink, StrategyJunction:
+		if present && actual.Kind == fs.KindSymlink && actual.Link.Equal(linkTo) {
+			return nil, nil
+		}
+		if present {
+			if prev, ok := e.stateEntry(stateKey); ok && prev.Link != "" && actual.Kind == fs.KindSymlink && !actual.Link.Equal(path.AbsPath(prev.Link)) {
+				ep.Drift = true
+				ep.DriftNote = fmt.Sprintf("%s was replaced by a third party (link target %s)", target, actual.Link)
+			}
+			mkdirs = append(mkdirs, Action{Kind: ActionRemove, EntryID: entry.ID, StateKey: stateKey, Target: target, Reason: "replacing existing entry"})
+		}
+		kind := ActionSymlink
+		if strategy == StrategyJunction {
+			kind = ActionJunction
+		}
+		mkdirs = append(mkdirs, Action{Kind: kind, EntryID: entry.ID, StateKey: stateKey, Target: target, LinkTo: linkTo})
+		return mkdirs, nil
+	case StrategyHardlink:
+		if present && actual.Kind == fs.KindFile && actual.Size == int64(len(content)) {
+			actualHash, _, err := FileHash(ctx, e.FS, target)
+			if err == nil && actualHash == Hash(content) {
+				return nil, nil
+			}
+		}
+		if present {
+			mkdirs = append(mkdirs, Action{Kind: ActionRemove, EntryID: entry.ID, StateKey: stateKey, Target: target, Reason: "replacing existing entry"})
+		}
+		mkdirs = append(mkdirs, Action{Kind: ActionHardlink, EntryID: entry.ID, StateKey: stateKey, Target: target, LinkTo: linkTo})
+		return mkdirs, nil
+	}
+
+	// Copy.
+	if present && actual.Kind == fs.KindFile {
+		old, _, err := fs.ReadFileIfExists(ctx, e.FS, target)
+		if err != nil {
+			return nil, err
+		}
+		desiredHash := Hash(content)
+		if Hash(old) == desiredHash {
+			if !modeEqual(uint32(actual.Mode.Perm()), uint32(mode.Perm())) {
+				return []Action{{Kind: ActionChmod, EntryID: entry.ID, StateKey: stateKey, Target: target, Mode: mode, OldMode: actual.Mode, Reason: "mode"}}, nil
+			}
+			return nil, nil
+		}
+		if prev, ok := e.stateEntry(stateKey); ok && prev.SHA256 != "" && Hash(old) != prev.SHA256 {
+			ep.Drift = true
+			ep.DriftNote = fmt.Sprintf("%s was modified by a third party since dotctl wrote it", target)
+		}
+		mkdirs = append(mkdirs, Action{Kind: ActionWrite, EntryID: entry.ID, StateKey: stateKey, Target: target, Content: content, Mode: mode, OldMode: actual.Mode, Reason: "update"})
+		return mkdirs, nil
+	}
+	if present {
+		// Directory or other object in the way.
+		mkdirs = append(mkdirs, Action{Kind: ActionRemove, EntryID: entry.ID, StateKey: stateKey, Target: target, Reason: "replacing " + actual.Kind.String()})
+		mkdirs = append(mkdirs, Action{Kind: ActionWrite, EntryID: entry.ID, StateKey: stateKey, Target: target, Content: content, Mode: mode, Reason: "create"})
+		return mkdirs, nil
+	}
+	mkdirs = append(mkdirs, Action{Kind: ActionWrite, EntryID: entry.ID, StateKey: stateKey, Target: target, Content: content, Mode: mode, Reason: "create"})
+	return mkdirs, nil
+}
+
+// mkdirActions returns mkdir actions for missing parent directories, leaf last.
+func (e *Engine) mkdirActions(ctx context.Context, dir path.AbsPath, entryID, stateKey string) []Action {
+	var missing []path.AbsPath
+	cur := dir
+	for {
+		if _, err := e.FS.Lstat(ctx, cur); err == nil {
+			break
+		}
+		if cur == "" || cur == "." {
+			break
+		}
+		missing = append(missing, cur)
+		parent := cur.Dir()
+		if parent.Equal(cur) {
+			break
+		}
+		cur = parent
+	}
+	var actions []Action
+	for i := len(missing) - 1; i >= 0; i-- {
+		actions = append(actions, Action{Kind: ActionMkdir, EntryID: entryID, StateKey: stateKey, Target: missing[i], Mode: 0o755, Reason: "create parent directory"})
+	}
+	return actions
+}
+
+func (e *Engine) stateEntry(key string) (EntryState, bool) {
+	if e.State == nil {
+		return EntryState{}, false
+	}
+	return e.State.Entry(key)
+}
+
+// renderEntry reads, decrypts, renders, and normalises an entry's content.
+func (e *Engine) renderEntry(ctx context.Context, entry manifest.Entry, resolved *manifest.Resolved) ([]byte, error) {
+	src := e.Repo.Join(entry.Source)
+	data, err := e.FS.ReadFile(ctx, src)
+	if err != nil {
+		return nil, fmt.Errorf("dotfiles.%s: read source %s: %w", entry.ID, src, err)
+	}
+	if entry.Encrypted {
+		if e.Crypto == nil {
+			return nil, fmt.Errorf("dotfiles.%s: encrypted source but no secrets configuration", entry.ID)
+		}
+		data, err = e.Crypto.DecryptBytes(ctx, data)
+		if err != nil {
+			return nil, fmt.Errorf("dotfiles.%s: decrypt %s: %w", entry.ID, src, err)
+		}
+	}
+	if entry.Templated {
+		if e.Renderer == nil {
+			return nil, fmt.Errorf("dotfiles.%s: templated source but no renderer", entry.ID)
+		}
+		data, err = e.Renderer.Render(ctx, entry.ID, data, e.templateData(resolved))
+		if err != nil {
+			return nil, err
+		}
+	}
+	return NormalizeNewline(data, entry.Newline), nil
+}
+
+func (e *Engine) templateData(resolved *manifest.Resolved) template.Data {
+	env := e.Env
+	if env == nil {
+		env = func(string) string { return "" }
+	}
+	secret := e.Vault
+	if secret == nil {
+		secret = func(name string) (string, error) {
+			return "", fmt.Errorf("no vault configured, cannot resolve secret %q", name)
+		}
+	}
+	return template.Data{
+		OS:       e.OS,
+		Arch:     e.Arch,
+		Hostname: e.Host,
+		User:     e.User,
+		Home:     e.Home.String(),
+		Profile:  e.Profile,
+		Shell:    e.Shell,
+		IsWSL:    e.IsWSL,
+		Vars:     resolved.Vars,
+		Env:      env,
+		Secret:   secret,
+	}
+}

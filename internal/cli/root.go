@@ -1,0 +1,495 @@
+// Package cli wires dotctl's commands together. It contains no domain logic:
+// everything is delegated to the packages under internal/.
+package cli
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"strings"
+
+	"filippo.io/age"
+	"github.com/spf13/cobra"
+
+	"github.com/dotctl/dotctl/internal/apply"
+	"github.com/dotctl/dotctl/internal/crypto"
+	"github.com/dotctl/dotctl/internal/fs"
+	"github.com/dotctl/dotctl/internal/manifest"
+	"github.com/dotctl/dotctl/internal/path"
+	"github.com/dotctl/dotctl/internal/pkgmgr"
+	"github.com/dotctl/dotctl/internal/pkgmgr/registry"
+	"github.com/dotctl/dotctl/internal/platform"
+	"github.com/dotctl/dotctl/internal/template"
+)
+
+// ExitError carries a specific process exit code.
+type ExitError struct {
+	Code int
+	Err  error
+}
+
+// Error implements error.
+func (e *ExitError) Error() string { return e.Err.Error() }
+
+// Unwrap supports errors.Is/As.
+func (e *ExitError) Unwrap() error { return e.Err }
+
+func exitErr(code int, format string, args ...any) error {
+	return &ExitError{Code: code, Err: fmt.Errorf(format, args...)}
+}
+
+// Config is the shared runtime state for all commands.
+type Config struct {
+	// Flags.
+	RepoFlag     string
+	ManifestFlag string
+	Profile      string
+	DryRun       bool
+	Yes          bool
+	JSON         bool
+	Verbose      int
+	Quiet        bool
+	Offline      bool
+	Force        bool
+	AllowScripts bool
+	StateDirFlag string
+	Vars         map[string]string
+
+	// IO.
+	Out io.Writer
+	Err io.Writer
+	In  io.Reader
+
+	// Lazily initialised.
+	realFS   fs.FS
+	fsys     fs.FS
+	plat     platform.Platform
+	home     path.AbsPath
+	repo     path.AbsPath
+	manifest *manifest.Manifest
+	log      *slog.Logger
+}
+
+// NewRoot builds the command tree.
+func NewRoot(cfg *Config) *cobra.Command {
+	root := &cobra.Command{
+		Use:           "dotctl",
+		Short:         "Declarative dotfiles and packages for Linux and Windows",
+		Long:          "dotctl manages dotfiles and system packages from a single manifest.\nSecrets are encrypted with age. Linux and Windows only.",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			return cfg.setup(cmd)
+		},
+	}
+	pf := root.PersistentFlags()
+	pf.StringVar(&cfg.RepoFlag, "repo", "", "repository directory (default: search upwards for manifest.toml)")
+	pf.StringVar(&cfg.ManifestFlag, "manifest", "", "manifest path (default: <repo>/manifest.toml)")
+	pf.StringVar(&cfg.Profile, "profile", "", "profile to use (default: manifest default_profile)")
+	pf.BoolVar(&cfg.DryRun, "dry-run", false, "show what would change without changing anything")
+	pf.BoolVarP(&cfg.Yes, "yes", "y", false, "assume yes; do not prompt")
+	pf.BoolVar(&cfg.JSON, "json", false, "machine-readable output")
+	pf.CountVarP(&cfg.Verbose, "verbose", "v", "increase logging verbosity")
+	pf.BoolVarP(&cfg.Quiet, "quiet", "q", false, "only print warnings and errors")
+	pf.BoolVar(&cfg.Offline, "offline", false, "do not run package manager commands")
+	pf.BoolVar(&cfg.Force, "force", false, "overwrite third-party changes to managed files")
+	pf.BoolVar(&cfg.AllowScripts, "allow-scripts", false, "allow [[scripts]] to run")
+	pf.StringVar(&cfg.StateDirFlag, "state-dir", "", "override the state directory")
+	pf.StringToStringVar(&cfg.Vars, "var", nil, "template variable override (key=value)")
+	root.SetOut(cfg.Out)
+	root.SetErr(cfg.Err)
+
+	root.AddCommand(
+		newVersionCmd(cfg),
+		newInitCmd(cfg),
+		newScanCmd(cfg),
+		newApplyCmd(cfg),
+		newDiffCmd(cfg),
+		newStatusCmd(cfg),
+		newManifestCmd(cfg),
+		newSecretCmd(cfg),
+		newProfileCmd(cfg),
+		newBackupCmd(cfg),
+		newDoctorCmd(cfg),
+		newCompletionCmd(root, cfg),
+	)
+	return root
+}
+
+// Execute runs dotctl and returns a process exit code.
+func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.Reader) int {
+	cfg := &Config{Out: stdout, Err: stderr, In: stdin, Vars: map[string]string{}}
+	root := NewRoot(cfg)
+	root.SetArgs(args)
+	err := root.ExecuteContext(ctx)
+	if err == nil {
+		return 0
+	}
+	var ee *ExitError
+	if errors.As(err, &ee) {
+		fmt.Fprintf(stderr, "dotctl: %v\n", ee.Err)
+		return ee.Code
+	}
+	fmt.Fprintf(stderr, "dotctl: %v\n", err)
+	return 1
+}
+
+func (c *Config) setup(cmd *cobra.Command) error {
+	if c.fsys == nil {
+		c.realFS = fs.NewReal()
+		c.fsys = c.realFS
+		if c.DryRun {
+			c.fsys = fs.NewDryRunFS(c.realFS)
+		}
+	}
+	if c.plat == nil {
+		c.plat = platform.New(c.fsys)
+	}
+	if c.Vars == nil {
+		c.Vars = map[string]string{}
+	}
+	level := slog.LevelWarn
+	switch {
+	case c.Verbose >= 2:
+		level = slog.LevelDebug
+	case c.Verbose == 1:
+		level = slog.LevelInfo
+	case c.Quiet:
+		level = slog.LevelError
+	}
+	c.log = slog.New(slog.NewTextHandler(c.Err, &slog.HandlerOptions{Level: level}))
+	return nil
+}
+
+func (c *Config) platform() platform.Platform {
+	if c.plat == nil {
+		c.plat = platform.New(c.realFSOr())
+	}
+	return c.plat
+}
+
+func (c *Config) realFSOr() fs.FS {
+	if c.realFS != nil {
+		return c.realFS
+	}
+	return fs.NewReal()
+}
+
+func (c *Config) homeDir(ctx context.Context) (path.AbsPath, error) {
+	if c.home != "" {
+		return c.home, nil
+	}
+	h, err := c.platform().Home(ctx)
+	if err != nil {
+		return "", err
+	}
+	c.home = h
+	return h, nil
+}
+
+// resolveRepo locates the repository and loads the manifest.
+func (c *Config) resolveRepo(ctx context.Context) error {
+	if c.repo != "" {
+		return nil
+	}
+	home, err := c.homeDir(ctx)
+	if err != nil {
+		return err
+	}
+	if c.RepoFlag != "" {
+		abs, err := path.Expand(path.ExtPath(c.RepoFlag), path.Env{Home: home.Native(), Lookup: os.LookupEnv})
+		if err != nil {
+			return err
+		}
+		c.repo = abs
+		return nil
+	}
+	start := home
+	if cwd, err := os.Getwd(); err == nil {
+		if abs, err := path.Expand(path.ExtPath(cwd), path.Env{Home: home.Native(), Lookup: os.LookupEnv}); err == nil {
+			start = abs
+		}
+	}
+	root, err := manifest.FindRoot(ctx, c.fsys, start)
+	if err != nil {
+		return exitErr(2, "%v", err)
+	}
+	c.repo = root
+	return nil
+}
+
+func (c *Config) manifestPath(ctx context.Context) (path.AbsPath, error) {
+	if err := c.resolveRepo(ctx); err != nil {
+		return "", err
+	}
+	if c.ManifestFlag != "" {
+		home, err := c.homeDir(ctx)
+		if err != nil {
+			return "", err
+		}
+		return path.Expand(path.ExtPath(c.ManifestFlag), path.Env{Home: home.Native(), Lookup: os.LookupEnv})
+	}
+	return manifest.DefaultPath(c.repo), nil
+}
+
+func (c *Config) loadManifest(ctx context.Context) (*manifest.Manifest, error) {
+	if c.manifest != nil {
+		return c.manifest, nil
+	}
+	p, err := c.manifestPath(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m, err := manifest.Load(ctx, c.fsys, p)
+	if err != nil {
+		return nil, exitErr(2, "%v", err)
+	}
+	c.manifest = m
+	return m, nil
+}
+
+func (c *Config) resolveManifest(ctx context.Context) (*manifest.Resolved, error) {
+	m, err := c.loadManifest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	home, err := c.homeDir(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := manifest.Resolve(m, manifest.ResolveOptions{
+		Profile: c.Profile,
+		OS:      string(c.platform().OS()),
+		Home:    home,
+		Lookup:  os.LookupEnv,
+		Vars:    c.Vars,
+	})
+	if err != nil {
+		return nil, exitErr(2, "%v", err)
+	}
+	return r, nil
+}
+
+func (c *Config) stateDir(ctx context.Context) (path.AbsPath, error) {
+	if c.StateDirFlag != "" {
+		home, err := c.homeDir(ctx)
+		if err != nil {
+			return "", err
+		}
+		return path.Expand(path.ExtPath(c.StateDirFlag), path.Env{Home: home.Native(), Lookup: os.LookupEnv})
+	}
+	m := c.manifest
+	if m != nil && m.Paths != nil && m.Paths.StateDir != "" {
+		home, err := c.homeDir(ctx)
+		if err != nil {
+			return "", err
+		}
+		abs, err := path.Expand(path.ExtPath(m.Paths.StateDir), path.Env{Home: home.Native(), Lookup: os.LookupEnv})
+		if err != nil {
+			return "", err
+		}
+		return abs, nil
+	}
+	return c.platform().StateDir(ctx)
+}
+
+// registry builds the package manager registry for this OS.
+func (c *Config) registry(ctx context.Context) pkgmgr.Registry {
+	distro, _ := c.platform().DetectDistro(ctx)
+	return registry.New(pkgmgr.RealExec{}, distro)
+}
+
+// engine builds the apply engine with secrets and templates wired in.
+func (c *Config) engine(ctx context.Context, r *manifest.Resolved, needSecrets bool) (*apply.Engine, *crypto.Vault, error) {
+	home, err := c.homeDir(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	caps, err := c.platform().Caps(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	distro, _ := c.platform().DetectDistro(ctx)
+
+	eng := &apply.Engine{
+		FS:       c.fsys,
+		Repo:     c.repo,
+		Home:     home,
+		OS:       string(c.platform().OS()),
+		Arch:     string(c.platform().Arch()),
+		Host:     c.platform().Hostname(),
+		User:     c.platform().User(),
+		Shell:    primaryShell(c.platform(), ctx),
+		IsWSL:    distro.WSL,
+		Profile:  r.Profile,
+		Caps:     caps,
+		Log:      c.log,
+		Env:      os.Getenv,
+		Renderer: template.New(template.Options{}),
+	}
+
+	var vault *crypto.Vault
+	if needSecrets && (r.Secrets.Recipients != nil || r.Secrets.Passphrase || r.Secrets.Vault != "") {
+		engine, v, err := c.cryptoEngine(ctx, r)
+		if err != nil {
+			return nil, nil, err
+		}
+		eng.Crypto = engine
+		vault = v
+		if vault != nil {
+			eng.Vault = secretLookup(vault, r.Secrets.Refs)
+		}
+	}
+	return eng, vault, nil
+}
+
+func primaryShell(p platform.Platform, ctx context.Context) string {
+	configs, err := p.ShellConfigs(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, c := range configs {
+		if strings.Contains(c.Detected, "primary") {
+			return c.Shell
+		}
+	}
+	return ""
+}
+
+func secretLookup(v *crypto.Vault, refs []manifest.SecretRef) func(string) (string, error) {
+	return func(name string) (string, error) {
+		key := name
+		for _, r := range refs {
+			if r.Name == name {
+				if r.Key != "" {
+					key = r.Key
+				}
+				break
+			}
+		}
+		value, ok := v.Get(key)
+		if !ok {
+			return "", fmt.Errorf("secret %q not found in vault", name)
+		}
+		return value, nil
+	}
+}
+
+// cryptoEngine builds an age engine and loads the vault.
+func (c *Config) cryptoEngine(ctx context.Context, r *manifest.Resolved) (*crypto.Engine, *crypto.Vault, error) {
+	home, err := c.homeDir(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	env := path.Env{Home: home.Native(), Lookup: os.LookupEnv}
+	password := os.Getenv(crypto.EnvPassword)
+
+	var recipients []age.Recipient
+	var identities []age.Identity
+	if r.Secrets.Passphrase {
+		if password == "" {
+			return nil, nil, exitErr(5, "passphrase mode is enabled; set %s to decrypt non-interactively", crypto.EnvPassword)
+		}
+		rec, err := crypto.ScryptRecipient(password)
+		if err != nil {
+			return nil, nil, exitErr(5, "%v", err)
+		}
+		recipients = append(recipients, rec)
+		id, err := age.NewScryptIdentity(password)
+		if err != nil {
+			return nil, nil, exitErr(5, "%v", err)
+		}
+		identities = append(identities, id)
+	}
+
+	kr := &crypto.Keyring{AllowInsecure: false, Password: password}
+	if r.Secrets.IdentityFile != "" {
+		abs, err := path.Expand(path.ExtPath(r.Secrets.IdentityFile), env)
+		if err != nil {
+			return nil, nil, exitErr(5, "secrets.identity_file: %v", err)
+		}
+		kr.IdentityFile = abs
+	}
+	ids, idErr := kr.Identities(ctx, c.fsys)
+	if idErr == nil {
+		identities = append(identities, ids...)
+	} else if len(identities) == 0 {
+		// Only fatal when decryption is actually required by the caller.
+		c.log.Debug("no identities", "error", idErr)
+	}
+
+	if !r.Secrets.Passphrase {
+		if len(r.Secrets.Recipients) == 0 {
+			return nil, nil, exitErr(5, "[secrets]: no recipients configured")
+		}
+		recipients, err = crypto.ParseRecipients(r.Secrets.Recipients)
+		if err != nil {
+			return nil, nil, exitErr(5, "%v", err)
+		}
+	}
+
+	engine := crypto.New(recipients, identities, true)
+	var vault *crypto.Vault
+	if r.Secrets.Vault != "" {
+		if !engine.CanDecrypt() {
+			return nil, nil, exitErr(5, "cannot decrypt vault %s: %v", r.Secrets.Vault, idErr)
+		}
+		p, err := c.resolveRepoRelative(ctx, r.Secrets.Vault)
+		if err != nil {
+			return nil, nil, exitErr(5, "secrets.vault: %v", err)
+		}
+		v, err := crypto.LoadVault(ctx, c.fsys, p, engine)
+		if err != nil {
+			return nil, nil, exitErr(5, "%v", err)
+		}
+		vault = v
+	}
+	return engine, vault, nil
+}
+
+// resolveRepoRelative resolves a path that may be absolute, home-relative, or
+// relative to the repository root.
+func (c *Config) resolveRepoRelative(ctx context.Context, raw string) (path.AbsPath, error) {
+	home, err := c.homeDir(ctx)
+	if err != nil {
+		return "", err
+	}
+	abs, err := path.Expand(path.ExtPath(raw), path.Env{Home: home.Native(), Lookup: os.LookupEnv})
+	if err == nil {
+		return abs, nil
+	}
+	if errors.Is(err, path.ErrNotAbsolute) {
+		rel := path.RelPath(strings.ReplaceAll(raw, `\`, "/"))
+		if rel.Valid() {
+			return c.repo.Join(rel), nil
+		}
+	}
+	return "", err
+}
+
+// confirm asks a yes/no question unless --yes is set.
+func (c *Config) confirm(ctx context.Context, prompt string) bool {
+	if c.Yes {
+		return true
+	}
+	fmt.Fprintf(c.Out, "%s [y/N] ", prompt)
+	reader := bufio.NewReader(c.In)
+	line, err := reader.ReadString('\n')
+	if err != nil && line == "" {
+		return false
+	}
+	line = strings.ToLower(strings.TrimSpace(line))
+	return line == "y" || line == "yes"
+}
+
+func (c *Config) printf(format string, args ...any) {
+	fmt.Fprintf(c.Out, format, args...)
+}
+
+func (c *Config) warn(format string, args ...any) {
+	fmt.Fprintf(c.Err, "warning: "+format+"\n", args...)
+}

@@ -1,0 +1,12 @@
+# dotctl build and test artifacts
+.dist/
+.smoke/
+.gopath/
+.gocache/
+*.exe
+*.syso
+manifest.toml.bak
+
+# OS noise
+.DS_Store
+Thumbs.db

@@ -1,0 +1,124 @@
+// Package scan discovers existing configuration and installed package
+// managers, then proposes a manifest.
+package scan
+
+import (
+	"context"
+
+	"github.com/dotctl/dotctl/internal/fs"
+	"github.com/dotctl/dotctl/internal/manifest"
+	"github.com/dotctl/dotctl/internal/path"
+	"github.com/dotctl/dotctl/internal/pkgmgr"
+	"github.com/dotctl/dotctl/internal/platform"
+)
+
+// Confidence expresses how sure a detector is about a candidate.
+type Confidence int
+
+// Confidence levels.
+const (
+	Low Confidence = iota
+	Medium
+	High
+)
+
+// String implements fmt.Stringer.
+func (c Confidence) String() string {
+	switch c {
+	case High:
+		return "high"
+	case Medium:
+		return "medium"
+	default:
+		return "low"
+	}
+}
+
+// Candidate is one discovered configuration file or directory.
+type Candidate struct {
+	ID         string
+	Source     path.RelPath
+	Target     path.AbsPath
+	Kind       string
+	OS         platform.OS
+	Detector   string
+	Encrypted  bool
+	Managed    bool
+	Confidence Confidence
+	Note       string
+}
+
+// Env is what detectors are given.
+type Env struct {
+	Platform platform.Platform
+	FS       fs.FS
+	Home     path.AbsPath
+	Cfg      manifest.ScanConfig
+}
+
+// Detector finds one family of configuration.
+type Detector interface {
+	ID() string
+	OSes() []platform.OS
+	Detect(ctx context.Context, env Env) ([]Candidate, error)
+}
+
+// Result is the outcome of a scan.
+type Result struct {
+	Candidates []Candidate
+	Managers   []pkgmgr.AvailabilityReport
+	Warnings   []string
+}
+
+// Scanner runs detectors.
+type Scanner struct {
+	Detectors []Detector
+}
+
+// New returns a Scanner with the default detectors.
+func New() *Scanner { return &Scanner{Detectors: defaultDetectors()} }
+
+// Run executes every detector that supports the current OS.
+func (s *Scanner) Run(ctx context.Context, env Env) (Result, error) {
+	var res Result
+	seen := map[string]bool{}
+	for _, d := range s.Detectors {
+		if !supportsOS(d, env.Platform.OS()) {
+			continue
+		}
+		cands, err := d.Detect(ctx, env)
+		if err != nil {
+			res.Warnings = append(res.Warnings, d.ID()+": "+err.Error())
+			continue
+		}
+		for _, c := range cands {
+			c.Detector = d.ID()
+			c.OS = env.Platform.OS()
+			if c.Kind == "" {
+				c.Kind = manifest.KindFile
+			}
+			if c.Target == "" {
+				continue
+			}
+			key := c.Target.Key()
+			if seen[key] {
+				continue
+			}
+			if ignored(env.Cfg.Ignore, c.Target, env.Home) {
+				continue
+			}
+			seen[key] = true
+			res.Candidates = append(res.Candidates, c)
+		}
+	}
+	return res, nil
+}
+
+func supportsOS(d Detector, os platform.OS) bool {
+	for _, o := range d.OSes() {
+		if o == os {
+			return true
+		}
+	}
+	return false
+}

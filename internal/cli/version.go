@@ -1,0 +1,61 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/spf13/cobra"
+
+	"github.com/dotctl/dotctl/internal/version"
+)
+
+func (c *Config) printJSON(v any) error {
+	enc := json.NewEncoder(c.Out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func newVersionCmd(cfg *Config) *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print version information",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if cfg.JSON {
+				return cfg.printJSON(map[string]string{
+					"version": version.Version,
+					"commit":  version.Commit,
+					"date":    version.Date,
+					"os":      string(cfg.platform().OS()),
+					"arch":    string(cfg.platform().Arch()),
+				})
+			}
+			fmt.Fprintln(cfg.Out, version.String())
+			fmt.Fprintf(cfg.Out, "os=%s arch=%s\n", cfg.platform().OS(), cfg.platform().Arch())
+			return nil
+		},
+	}
+}
+
+func newCompletionCmd(root *cobra.Command, cfg *Config) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:       "completion [bash|zsh|fish|powershell]",
+		Short:     "Generate shell completion scripts",
+		Args:      cobra.ExactArgs(1),
+		ValidArgs: []string{"bash", "zsh", "fish", "powershell"},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			switch args[0] {
+			case "bash":
+				return root.GenBashCompletion(cfg.Out)
+			case "zsh":
+				return root.GenZshCompletion(cfg.Out)
+			case "fish":
+				return root.GenFishCompletion(cfg.Out, true)
+			case "powershell":
+				return root.GenPowerShellCompletionWithDesc(cfg.Out)
+			default:
+				return exitErr(2, "unsupported shell %q (want bash, zsh, fish, or powershell)", args[0])
+			}
+		},
+	}
+	return cmd
+}

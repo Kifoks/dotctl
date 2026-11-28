@@ -1,0 +1,42 @@
+version: 2
+
+project_name: dotctl
+
+builds:
+  - id: dotctl
+    main: ./cmd/dotctl
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/dotctl/dotctl/internal/version.Version={{ .Version }}
+      - -X github.com/dotctl/dotctl/internal/version.Commit={{ .Commit }}
+      - -X github.com/dotctl/dotctl/internal/version.Date={{ .Date }}
+    goos:
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+
+sboms:
+  - artifacts: archive
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
