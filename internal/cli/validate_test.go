@@ -59,7 +59,7 @@ func exitCode(err error) int {
 }
 
 func TestValidateAcceptsValidManifest(t *testing.T) {
-	args, _, out, errOut := validateFixture(t, `schema = 1
+	args, repo, out, errOut := validateFixture(t, `schema = 1
 default_profile = "personal"
 
 [[dotfiles]]
@@ -70,6 +70,12 @@ target = "${HOME}/.gitconfig"
 [profiles.personal]
 variables = { email = "me@example.com" }
 `)
+	if err := os.MkdirAll(repo.Join("git").Native(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(repo.Join("git/gitconfig").Native(), []byte("[user]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := runCLI(t, args, out, errOut, ""); err != nil {
 		t.Fatalf("validate rejected a valid manifest: %v\n%s", err, errOut.String())
 	}
@@ -170,5 +176,67 @@ func TestValidateJSONListsIssues(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"valid": false`) || !strings.Contains(out.String(), `"issues"`) {
 		t.Errorf("json = %s", out.String())
+	}
+}
+
+func TestValidateHonoursTopLevelEnabledFalse(t *testing.T) {
+	args, repo, out, errOut := validateFixture(t, `schema = 1
+
+[[dotfiles]]
+id = "one"
+source = "one"
+target = "${HOME}/.same"
+
+[[dotfiles]]
+id = "two"
+source = "two"
+target = "${HOME}/.same"
+enabled = false
+`)
+	for _, name := range []string{"one", "two"} {
+		if err := os.WriteFile(repo.Join(path.RelPath(name)).Native(), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := runCLI(t, args, out, errOut, ""); err != nil {
+		t.Fatalf("disabled entry caused a false duplicate: %v\n%s", err, errOut.String())
+	}
+}
+
+func TestValidateReportsMissingSource(t *testing.T) {
+	args, _, out, errOut := validateFixture(t, `schema = 1
+
+[[dotfiles]]
+id = "gone"
+source = "missing/file"
+target = "${HOME}/.gone"
+`)
+	err := runCLI(t, args, out, errOut, "")
+	if code := exitCode(err); code != 1 {
+		t.Fatalf("exit code = %d, want 1 (err=%v)", code, err)
+	}
+	if got := errOut.String(); !strings.Contains(got, "does not exist in the repository") {
+		t.Errorf("stderr = %q, want a missing-source issue", got)
+	}
+}
+
+func TestValidateReportsTreeSourceThatIsAFile(t *testing.T) {
+	args, repo, out, errOut := validateFixture(t, `schema = 1
+
+[[dotfiles]]
+id = "tree"
+source = "nvim"
+target = "${HOME}/.config/nvim"
+kind = "tree"
+`)
+	if err := os.WriteFile(repo.Join("nvim").Native(), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := runCLI(t, args, out, errOut, "")
+	if code := exitCode(err); code != 1 {
+		t.Fatalf("exit code = %d, want 1 (err=%v)", code, err)
+	}
+	if got := errOut.String(); !strings.Contains(got, "must be a directory") {
+		t.Errorf("stderr = %q, want a tree-source issue", got)
 	}
 }

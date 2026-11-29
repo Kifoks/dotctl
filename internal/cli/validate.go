@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/dotctl/dotctl/internal/fs"
 	"github.com/dotctl/dotctl/internal/manifest"
 	"github.com/dotctl/dotctl/internal/path"
 	"github.com/dotctl/dotctl/internal/template"
@@ -181,6 +182,32 @@ func hostValidationIssues(ctx context.Context, cfg *Config, m *manifest.Manifest
 				}
 			}
 		}
+		if src := effectiveSource(d, osName); src != "" {
+			srcPath := repoRoot.Join(path.RelPath(strings.ReplaceAll(src, `\`, "/")))
+			info, statErr := cfg.fsys.Lstat(ctx, srcPath)
+			switch {
+			case statErr != nil && errors.Is(statErr, os.ErrNotExist):
+				issues = append(issues, validationIssue{
+					Field:   where + ".source",
+					Message: fmt.Sprintf("source %s does not exist in the repository (hint: restore it from version control or add it with `dotctl add`)", src),
+				})
+			case statErr != nil:
+				issues = append(issues, validationIssue{
+					Field:   where + ".source",
+					Message: fmt.Sprintf("cannot read source %s: %v", src, statErr),
+				})
+			case d.Kind == manifest.KindTree && info.Kind != fs.KindDir:
+				issues = append(issues, validationIssue{
+					Field:   where + ".source",
+					Message: fmt.Sprintf("source %s must be a directory for kind = \"tree\"", src),
+				})
+			case d.Kind != manifest.KindTree && info.Kind == fs.KindDir:
+				issues = append(issues, validationIssue{
+					Field:   where + ".source",
+					Message: fmt.Sprintf("source %s is a directory; set kind = \"tree\" to sync it", src),
+				})
+			}
+		}
 		if !templatedEntry(d) {
 			continue
 		}
@@ -225,7 +252,8 @@ func effectiveTarget(d manifest.Dotfile, osName string) string {
 
 // activeOn reports whether the entry participates in the given profile and OS.
 // Inactive entries may legitimately share a target, so they are excluded from
-// the duplicate-target check.
+// the duplicate-target check. The overlay can re-enable an entry, as in
+// resolve.go.
 func activeOn(d manifest.Dotfile, osName, profile string) bool {
 	if len(d.Profiles) > 0 {
 		found := false
@@ -243,10 +271,28 @@ func activeOn(d manifest.Dotfile, osName, profile string) bool {
 	if osName == "windows" {
 		ov = d.Windows
 	}
-	if ov != nil && ov.Enabled != nil && !*ov.Enabled {
+	enabled := d.Enabled
+	if ov != nil && ov.Enabled != nil {
+		enabled = ov.Enabled
+	}
+	if enabled != nil && !*enabled {
 		return false
 	}
 	return true
+}
+
+// effectiveSource returns the source in force on osName, honouring the OS
+// overlay.
+func effectiveSource(d manifest.Dotfile, osName string) string {
+	src := d.Source
+	ov := d.Linux
+	if osName == "windows" {
+		ov = d.Windows
+	}
+	if ov != nil && ov.Source != "" {
+		src = ov.Source
+	}
+	return src
 }
 
 // templatedEntry reports whether the source is rendered as a template.
