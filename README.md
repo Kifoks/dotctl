@@ -46,7 +46,7 @@ Think of it like a recipe. The recipe is in git. `dotctl apply` is the cook.
 
 It does **not**:
 
-- work on macOS or FreeBSD (on purpose, no Homebrew support),
+- work on macOS or FreeBSD,
 - sync between computers by itself (git does that),
 - have a GUI,
 - manage system services or daemons.
