@@ -30,7 +30,7 @@ func newManifestCmd(cfg *Config) *cobra.Command {
 						"profiles": len(m.Profiles),
 					})
 				}
-				cfg.printf("ok: %d dotfiles, %d profiles, %d package managers\n",
+				cfg.successf("ok: %d dotfiles, %d profiles, %d package managers",
 					len(m.Dotfiles), len(m.Profiles), len(m.Packages))
 				return nil
 			},
@@ -58,13 +58,13 @@ func newManifestCmd(cfg *Config) *cobra.Command {
 				}
 				old, err := cfg.fsys.ReadFile(ctx, p)
 				if err == nil && string(old) == string(data) {
-					cfg.printf("%s already canonical\n", p)
+					cfg.successf("%s already canonical", p)
 					return nil
 				}
 				if err := manifest.Save(ctx, cfg.fsys, p, m); err != nil {
 					return err
 				}
-				cfg.printf("rewrote %s\n", p)
+				cfg.successf("rewrote %s", p)
 				return nil
 			},
 		},

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="430" viewBox="0 0 920 430" role="img" aria-label="dotctl doctor output">
+  <rect width="920" height="430" rx="14" fill="#0b0f19"/>
+  <rect width="920" height="38" rx="14" fill="#161b22"/>
+  <rect y="26" width="920" height="12" fill="#161b22"/>
+  <circle cx="24" cy="19" r="6" fill="#ef4444"/>
+  <circle cx="46" cy="19" r="6" fill="#eab308"/>
+  <circle cx="68" cy="19" r="6" fill="#22c55e"/>
+  <text x="94" y="24" fill="#8b949e" font-family="Consolas, Menlo, monospace" font-size="13">dotctl doctor</text>
+  <g font-family="Consolas, Menlo, monospace" font-size="15">
+    <text x="26" y="74" fill="#8b5cf6" font-weight="bold">dotctl doctor</text>
+    <text x="26" y="92" fill="#6b7280">──────────────</text>
+
+    <text x="26" y="124" fill="#8b5cf6" font-weight="bold">Capabilities</text>
+    <text x="26" y="160" fill="#6b7280">╭──────────────┬─────────┬───────────────────────────────────╮</text>
+    <text x="26" y="182" fill="#8b5cf6" font-weight="bold">│ CHECK        │ STATUS  │ DETAILS                           │</text>
+    <text x="26" y="204" fill="#6b7280">├──────────────┼─────────┼───────────────────────────────────┤</text>
+    <text x="26" y="226" fill="#e5e7eb">│ Symlinks     │ <tspan fill="#eab308" font-weight="bold">[ WARN ]</tspan> │ enable Developer Mode or use copy │</text>
+    <text x="26" y="248" fill="#e5e7eb">│ Junctions    │ <tspan fill="#22c55e" font-weight="bold">[ OK ]</tspan>   │ yes                               │</text>
+    <text x="26" y="270" fill="#e5e7eb">│ Developer    │ <tspan fill="#6b7280" font-weight="bold">[ OFF ]</tspan>  │ no                                │</text>
+    <text x="26" y="292" fill="#e5e7eb">│ Winget       │ <tspan fill="#ef4444" font-weight="bold">[ BROKEN ]</tspan> │ run winget --version to diagnose  │</text>
+    <text x="26" y="314" fill="#6b7280">╰──────────────┴─────────┴───────────────────────────────────╯</text>
+
+    <text x="26" y="352" fill="#8b5cf6" font-weight="bold">Manifest</text>
+    <text x="26" y="382" fill="#e5e7eb">Manifest  <tspan fill="#22c55e" font-weight="bold">[ OK ]</tspan>  12 dotfiles, 3 profiles</text>
+    <text x="26" y="404" fill="#06b6d4">ℹ state.json not created yet</text>
+  </g>
+</svg>

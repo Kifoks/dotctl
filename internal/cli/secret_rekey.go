@@ -103,7 +103,9 @@ func runSecretRekey(ctx context.Context, cfg *Config, opts secretRekeyOptions) e
 		if newRecipients, err = crypto.ParseRecipients([]string{newRecipient}); err != nil {
 			return cryptoErr("%v", err)
 		}
-		cfg.printf("generated a new age key pair\n  identity: %s\n  recipient: %s\n", identityPath, newRecipient)
+		cfg.successf("generated a new age key pair")
+		cfg.ui().Detail("identity: %s", identityPath)
+		cfg.ui().Detail("recipient: %s", newRecipient)
 	} else {
 		if newRecipients, err = crypto.ParseRecipients([]string{newRecipient}); err != nil {
 			return cryptoErr("%v", err)
@@ -348,17 +350,17 @@ func reportRekey(cfg *Config, report crypto.RekeyReport, recipient string, ident
 		verb = "would rekey"
 	}
 	if report.Vault {
-		cfg.printf("%s vault\n", verb)
+		cfg.successf("%s vault", verb)
 	}
 	for _, f := range report.Files {
-		cfg.printf("%s %s\n", verb, repoRel(repo, f))
+		cfg.successf("%s %s", verb, repoRel(repo, f))
 	}
 	if !report.Vault && len(report.Files) == 0 {
-		cfg.printf("no .age files found; only the manifest recipient changes\n")
+		cfg.infof("no .age files found; only the manifest recipient changes")
 	}
-	cfg.printf("updated recipients in %s: %s\n", manifest.FileName, recipient)
+	cfg.successf("updated recipients in %s: %s", manifest.FileName, recipient)
 	if identity != "" {
-		cfg.printf("new identity: %s\n", identity)
+		cfg.infof("new identity: %s", identity)
 		cfg.warn("keep the new identity secret and delete the old key only after verifying the new one works")
 	} else {
 		cfg.warn("make sure the private key for the new recipient is available (secrets.identity_file, %s, or %s) before running secret commands again", crypto.EnvKeyFile, crypto.EnvKey)

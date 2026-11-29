@@ -67,6 +67,21 @@ binary on Windows 11 (amd64).
 | `edit` command, `manifest migrate` | not implemented |
 | Golden testdata trees (`testdata/golden`) and `testscript` suites | not implemented |
 
+## M5 - terminal UX
+
+| Item | State |
+| --- | --- |
+| `internal/tui` style set (semantic colors, icons, badges, borders) | done, tested |
+| Lipgloss tables for `status`, `scan`, `doctor`, `profile list`, `backup list` | done, tested |
+| Styled diff renderer (file headers, green additions, red removals, dim context) | done, tested |
+| Spinner for `scan` and package installation (bubbles + bubbletea) | done |
+| `apply` pending-change summary and huh confirmation prompt | done |
+| Plain fallback for `--no-color`, `NO_COLOR`, `--json`, and non-TTY output | done, tested |
+| `doctor --json` | added |
+| `diff --json` / `apply --dry-run --json` | added |
+| README UX previews (`docs/assets/*.svg`) | added |
+| Screen-recorded GIFs for the README | not recorded yet |
+
 ## Known deviations from the design document
 
 - The package manager **registry lives in `internal/pkgmgr/registry`**, not

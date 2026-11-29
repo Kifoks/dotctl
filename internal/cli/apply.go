@@ -103,11 +103,29 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 	}
 
 	if dry {
-		if !cfg.Quiet {
-			cfg.printf("%s", renderPlanNotes(plan))
-			cfg.printf("%s", diffs.String())
+		if cfg.JSON {
+			if err := cfg.printJSON(map[string]any{
+				"profile":   r.Profile,
+				"dry_run":   true,
+				"entries":   len(plan.Entries),
+				"changed":   plan.Changed(),
+				"conflicts": plan.Conflicts,
+				"files":     diffJSON(diffs),
+			}); err != nil {
+				return err
+			}
+		} else {
+			if !cfg.Quiet {
+				cfg.printf("%s", cfg.renderPlanNotes(plan))
+				cfg.printf("%s", cfg.renderDiff(diffs))
+			}
+			summary := fmt.Sprintf("%d of %d entries need changes.", plan.Changed(), len(plan.Entries))
+			if plan.Changed() == 0 {
+				cfg.successf("%s", summary)
+			} else {
+				cfg.infof("%s", summary)
+			}
 		}
-		cfg.printf("%d of %d entries need changes.\n", plan.Changed(), len(plan.Entries))
 		if len(plan.Conflicts) > 0 {
 			cfg.warn("drift in %s; rerun with --force to overwrite", strings.Join(plan.Conflicts, ", "))
 			return &ExitError{Code: 3, Err: fmt.Errorf("%d conflicted entries", len(plan.Conflicts))}
@@ -119,19 +137,22 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 	}
 
 	if plan.Changed() == 0 {
-		cfg.printf("Already up to date.\n")
+		cfg.successf("Already up to date.")
 	} else {
 		if !cfg.Quiet {
-			cfg.printf("%s", renderPlanNotes(plan))
-			cfg.printf("%s", diffs.String())
+			cfg.printf("%s", cfg.renderPlanNotes(plan))
+			cfg.printf("%s", cfg.renderDiff(diffs))
+			if table := cfg.pendingTable(plan); table != "" {
+				cfg.printf("\n%s\n\n", table)
+			}
 		}
-		if !cfg.confirm(ctx, fmt.Sprintf("Apply %d entries?", plan.Changed())) {
+		if !cfg.confirm(ctx, "Apply these changes?") {
 			return &ExitError{Code: 1, Err: errors.New("aborted by user")}
 		}
 	}
 
 	report, applyErr := eng.Apply(ctx, plan, opts)
-	printReport(cfg, report)
+	cfg.printReport(report)
 	if applyErr != nil && len(report.Errors) == 0 {
 		return exitErr(1, "%v", applyErr)
 	}
@@ -163,44 +184,6 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 		return &ExitError{Code: code, Err: fmt.Errorf("apply finished with problems (see above)")}
 	}
 	return nil
-}
-
-func renderPlanNotes(plan *apply.Plan) string {
-	var b strings.Builder
-	for _, ep := range plan.Entries {
-		if ep.Skip {
-			fmt.Fprintf(&b, "skip %s: %s\n", ep.Entry.ID, ep.SkipReason)
-			continue
-		}
-		for _, note := range ep.Notes {
-			fmt.Fprintf(&b, "note %s: %s\n", ep.Entry.ID, note)
-		}
-	}
-	for _, w := range plan.Warnings {
-		fmt.Fprintf(&b, "warning: %s\n", w)
-	}
-	return b.String()
-}
-
-func printReport(cfg *Config, r apply.Report) {
-	for _, id := range r.Changed {
-		cfg.printf("changed  %s\n", id)
-	}
-	for _, id := range r.UpToDate {
-		cfg.log.Debug("up to date", "entry", id)
-	}
-	for _, s := range r.Skipped {
-		cfg.printf("skipped  %s\n", s)
-	}
-	for _, c := range r.Conflicts {
-		cfg.printf("conflict %s\n", c)
-	}
-	for _, e := range r.Errors {
-		cfg.warn("%v", e)
-	}
-	if r.BackupID != "" {
-		cfg.printf("backup   %s\n", r.BackupID)
-	}
 }
 
 func secretsRequired(r *manifest.Resolved) bool {
@@ -251,22 +234,28 @@ func (c *Config) applyPackages(ctx context.Context, r *manifest.Resolved, store 
 			failed = append(failed, specsNames(specs)...)
 			continue
 		}
-		c.printf("packages: %s %s\n", name, rep.Version)
-		results, err := m.Install(ctx, specs, pkgmgr.InstallOptions{
-			DryRun:   false,
-			Elevated: rep.Elevated,
-			Timeout:  timeout,
-			OnEvent: func(e pkgmgr.Event) {
-				c.log.Info(e.Manager, "msg", e.Message)
-			},
-		})
+		var results []pkgmgr.Result
+		err = c.ui().Spinner(ctx,
+			fmt.Sprintf("Installing %d package(s) with %s %s...", len(specs), name, rep.Version),
+			func(ctx context.Context) error {
+				var installErr error
+				results, installErr = m.Install(ctx, specs, pkgmgr.InstallOptions{
+					DryRun:   false,
+					Elevated: rep.Elevated,
+					Timeout:  timeout,
+					OnEvent: func(e pkgmgr.Event) {
+						c.log.Info(e.Manager, "msg", e.Message)
+					},
+				})
+				return installErr
+			})
 		if err != nil {
 			c.warn("packages.%s: %v", name, err)
 		}
 		for _, res := range results {
 			switch res.Status {
 			case pkgmgr.Installed:
-				c.printf("installed %s/%s\n", name, res.Spec.Name)
+				c.successf("installed %s/%s", name, res.Spec.Name)
 				if store != nil {
 					store.RecordPackage(name, res.Spec.Name, res.Version)
 				}
@@ -327,7 +316,7 @@ func (c *Config) runScripts(ctx context.Context, r *manifest.Resolved, store *ap
 				continue
 			}
 		}
-		c.printf("script: %s\n", s.ID)
+		c.infof("script: %s", s.ID)
 		if err := runShell(ctx, s.Shell, s.Run, c.repo.Native(), c.Out, c.Err); err != nil {
 			return exitErr(1, "script %s: %v", s.ID, err)
 		}

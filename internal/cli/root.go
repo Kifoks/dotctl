@@ -24,6 +24,7 @@ import (
 	"github.com/dotctl/dotctl/internal/pkgmgr/registry"
 	"github.com/dotctl/dotctl/internal/platform"
 	"github.com/dotctl/dotctl/internal/template"
+	"github.com/dotctl/dotctl/internal/tui"
 )
 
 // ExitError carries a specific process exit code.
@@ -58,6 +59,7 @@ type Config struct {
 	AllowScripts bool
 	StateDirFlag string
 	Vars         map[string]string
+	NoColor      bool
 
 	// IO.
 	Out io.Writer
@@ -72,6 +74,7 @@ type Config struct {
 	repo     path.AbsPath
 	manifest *manifest.Manifest
 	log      *slog.Logger
+	view     *tui.UI
 }
 
 // NewRoot builds the command tree.
@@ -95,6 +98,7 @@ func NewRoot(cfg *Config) *cobra.Command {
 	pf.BoolVar(&cfg.JSON, "json", false, "machine-readable output")
 	pf.CountVarP(&cfg.Verbose, "verbose", "v", "increase logging verbosity")
 	pf.BoolVarP(&cfg.Quiet, "quiet", "q", false, "only print warnings and errors")
+	pf.BoolVar(&cfg.NoColor, "no-color", false, "disable colors and decorative output (also honours NO_COLOR)")
 	pf.BoolVar(&cfg.Offline, "offline", false, "do not run package manager commands")
 	pf.BoolVar(&cfg.Force, "force", false, "overwrite third-party changes to managed files")
 	pf.BoolVar(&cfg.AllowScripts, "allow-scripts", false, "allow [[scripts]] to run")
@@ -132,11 +136,22 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, stdin
 	}
 	var ee *ExitError
 	if errors.As(err, &ee) {
-		fmt.Fprintf(stderr, "dotctl: %v\n", ee.Err)
+		cfg.printTopError(stderr, ee.Err)
 		return ee.Code
 	}
-	fmt.Fprintf(stderr, "dotctl: %v\n", err)
+	cfg.printTopError(stderr, err)
 	return 1
+}
+
+// printTopError renders a command failure in dotctl's error style.
+func (c *Config) printTopError(w io.Writer, err error) {
+	msg := fmt.Sprintf("dotctl: %v", err)
+	u := tui.New(w, w, nil, c.NoColor || c.JSON)
+	if u.Plain() {
+		fmt.Fprintln(w, msg)
+		return
+	}
+	fmt.Fprintf(w, "%s %s\n", u.Styles.Paint(tui.KindError, tui.IconError), u.Styles.Red(msg))
 }
 
 func (c *Config) setup(cmd *cobra.Command) error {
@@ -472,10 +487,18 @@ func (c *Config) resolveRepoRelative(ctx context.Context, raw string) (path.AbsP
 	return "", err
 }
 
-// confirm asks a yes/no question unless --yes is set.
+// confirm asks a yes/no question unless --yes is set. Interactive terminals
+// get a huh prompt; pipes and tests keep the line-based fallback.
 func (c *Config) confirm(ctx context.Context, prompt string) bool {
 	if c.Yes {
 		return true
+	}
+	if c.In != nil {
+		if ok, err := c.ui().Confirm(ctx, prompt, "Review the changes above before applying them."); err == nil {
+			return ok
+		} else if !errors.Is(err, tui.ErrNotInteractive) {
+			c.warn("%v", err)
+		}
 	}
 	fmt.Fprintf(c.Out, "%s [y/N] ", prompt)
 	reader := bufio.NewReader(c.In)
@@ -492,5 +515,5 @@ func (c *Config) printf(format string, args ...any) {
 }
 
 func (c *Config) warn(format string, args ...any) {
-	fmt.Fprintf(c.Err, "warning: "+format+"\n", args...)
+	c.ui().Warn(format, args...)
 }

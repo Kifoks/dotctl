@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/dotctl/dotctl/internal/tui"
 	"github.com/dotctl/dotctl/internal/version"
 )
 
@@ -29,8 +30,14 @@ func newVersionCmd(cfg *Config) *cobra.Command {
 					"arch":    string(cfg.platform().Arch()),
 				})
 			}
-			fmt.Fprintln(cfg.Out, version.String())
-			fmt.Fprintf(cfg.Out, "os=%s arch=%s\n", cfg.platform().OS(), cfg.platform().Arch())
+			if cfg.ui().Plain() {
+				fmt.Fprintln(cfg.Out, version.String())
+				fmt.Fprintf(cfg.Out, "os=%s arch=%s\n", cfg.platform().OS(), cfg.platform().Arch())
+				return nil
+			}
+			cfg.title("dotctl")
+			cfg.printf("%s\n", cfg.styles().Strong(tui.KindAccent, version.String()))
+			cfg.infof("os=%s arch=%s", cfg.platform().OS(), cfg.platform().Arch())
 			return nil
 		},
 	}

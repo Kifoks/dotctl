@@ -30,27 +30,108 @@ type DiffSet struct {
 // Empty reports whether nothing would change.
 func (d *DiffSet) Empty() bool { return d == nil || len(d.Files) == 0 }
 
-// String renders the diff set for the terminal.
-func (d *DiffSet) String() string {
+// DiffStyle controls how a DiffSet is rendered. A nil field means "print the
+// text unchanged", so the zero value produces the same plain unified diff as
+// before. The CLI supplies lipgloss-backed functions; this package stays free
+// of presentation dependencies.
+type DiffStyle struct {
+	// Header renders a file-level heading. When nil, no heading is printed
+	// and the output remains a plain unified diff.
+	Header func(FileDiff) string
+	// Added, Removed, Context, and Hunk color a single line (including its
+	// trailing newline) of unified diff text.
+	Added   func(string) string
+	Removed func(string) string
+	Context func(string) string
+	Hunk    func(string) string
+	// Dim renders metadata such as "\ No newline at end of file".
+	Dim func(string) string
+	// Note renders a human-readable explanation for non-text changes.
+	Note func(string) string
+}
+
+// Render produces the diff preview using the supplied style.
+func (d *DiffSet) Render(st DiffStyle) string {
 	if d.Empty() {
 		return ""
 	}
 	var b strings.Builder
 	for _, f := range d.Files {
+		if st.Header != nil {
+			b.WriteString(st.Header(f))
+			b.WriteString("\n")
+		}
 		switch {
 		case f.Unified != "":
-			b.WriteString(f.Unified)
+			b.WriteString(ColorizeUnified(f.Unified, st))
 		case f.Note != "":
-			fmt.Fprintf(&b, "%s: %s: %s\n", f.Kind, f.Target, f.Note)
+			line := fmt.Sprintf("%s: %s: %s", f.Kind, f.Target, f.Note)
+			if st.Header != nil {
+				line = "  " + f.Note
+			}
+			b.WriteString(applyStyle(st.Note, line))
+			b.WriteString("\n")
 		default:
-			fmt.Fprintf(&b, "%s: %s\n", f.Kind, f.Target)
+			line := fmt.Sprintf("%s: %s", f.Kind, f.Target)
+			if st.Header != nil {
+				line = "  " + f.Target.String()
+			}
+			b.WriteString(applyStyle(st.Note, line))
+			b.WriteString("\n")
 		}
-		if !strings.HasSuffix(b.String(), "\n") {
+		if st.Header != nil {
 			b.WriteString("\n")
 		}
 	}
 	return b.String()
 }
+
+// ColorizeUnified styles the lines of a unified diff according to prefix. It
+// leaves the text byte-for-byte intact apart from added ANSI sequences.
+func ColorizeUnified(text string, st DiffStyle) string {
+	if st.Added == nil && st.Removed == nil && st.Context == nil && st.Hunk == nil && st.Dim == nil {
+		return text
+	}
+	var b strings.Builder
+	for _, line := range splitLines(text) {
+		body, newline := trimNewline(line)
+		switch {
+		case strings.HasPrefix(body, "+++"), strings.HasPrefix(body, "+"):
+			b.WriteString(applyStyle(st.Added, body))
+		case strings.HasPrefix(body, "---"), strings.HasPrefix(body, "-"):
+			b.WriteString(applyStyle(st.Removed, body))
+		case strings.HasPrefix(body, "@@"):
+			b.WriteString(applyStyle(st.Hunk, body))
+		case strings.HasPrefix(body, `\`):
+			b.WriteString(applyStyle(st.Dim, body))
+		default:
+			b.WriteString(applyStyle(st.Context, body))
+		}
+		b.WriteString(newline)
+	}
+	return b.String()
+}
+
+func applyStyle(fn func(string) string, s string) string {
+	if fn == nil {
+		return s
+	}
+	return fn(s)
+}
+
+func trimNewline(line string) (body, newline string) {
+	switch {
+	case strings.HasSuffix(line, "\r\n"):
+		return strings.TrimSuffix(line, "\r\n"), "\r\n"
+	case strings.HasSuffix(line, "\n"):
+		return strings.TrimSuffix(line, "\n"), "\n"
+	default:
+		return line, ""
+	}
+}
+
+// String renders the diff set for the terminal in plain unified form.
+func (d *DiffSet) String() string { return d.Render(DiffStyle{}) }
 
 type diffOp struct {
 	kind byte // ' ', '-', '+'

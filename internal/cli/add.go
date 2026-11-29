@@ -371,7 +371,7 @@ func reportAlreadyManaged(cfg *Config, d manifest.Dotfile, target path.AbsPath) 
 			"target":          target.String(),
 		})
 	}
-	cfg.printf("%s is already managed as %q (source %s); nothing to do\n", target, id, d.Source)
+	cfg.infof("%s is already managed as %q (source %s); nothing to do", target, id, d.Source)
 	return nil
 }
 
@@ -393,17 +393,17 @@ func reportAdded(cfg *Config, d manifest.Dotfile) error {
 	if cfg.DryRun {
 		verb = "would add"
 	}
-	cfg.printf("%s %s\n", verb, d.ID)
-	cfg.printf("  source: %s\n", d.Source)
-	cfg.printf("  target: %s\n", d.Target)
+	cfg.successf("%s %s", verb, d.ID)
+	cfg.ui().Detail("source: %s", d.Source)
+	cfg.ui().Detail("target: %s", d.Target)
 	if d.Encrypted {
-		cfg.printf("  encrypted: age\n")
+		cfg.ui().Detail("encrypted: age")
 	}
 	if d.Templated {
-		cfg.printf("  template: yes\n")
+		cfg.ui().Detail("template: yes")
 	}
 	if !cfg.DryRun {
-		cfg.printf("\nRun `dotctl apply` to deploy it.\n")
+		cfg.infof("Run `dotctl apply` to deploy it.")
 	}
 	return nil
 }

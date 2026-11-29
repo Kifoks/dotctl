@@ -87,13 +87,13 @@ func newInitCmd(cfg *Config) *cobra.Command {
 				}
 			}
 
-			cfg.printf("Initialised dotctl repo at %s\n", repo)
-			cfg.printf("  manifest: %s\n", mPath)
+			cfg.successf("Initialised dotctl repo at %s", repo)
+			cfg.ui().Detail("manifest: %s", mPath)
 			if m.Secrets.IdentityFile != "" {
-				cfg.printf("  identity: %s\n", m.Secrets.IdentityFile)
-				cfg.printf("  recipient: %s\n", m.Secrets.Recipients[0])
+				cfg.ui().Detail("identity: %s", m.Secrets.IdentityFile)
+				cfg.ui().Detail("recipient: %s", m.Secrets.Recipients[0])
 			}
-			cfg.printf("\nNext: `dotctl scan --review`, then `dotctl apply --dry-run`.\n")
+			cfg.infof("Next: `dotctl scan --review`, then `dotctl apply --dry-run`.")
 			return nil
 		},
 	}

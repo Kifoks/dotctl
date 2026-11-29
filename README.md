@@ -50,6 +50,44 @@ It does **not**:
 
 ---
 
+## What it looks like
+
+dotctl is meant to be read, not just run. Status is a table, diffs are
+color-coded, `apply` shows a summary before touching anything, and `doctor`
+explains the machine in plain language.
+
+**`dotctl status`** — every entry, its target, and whether it is in sync:
+
+![dotctl status](docs/assets/status.svg)
+
+**`dotctl diff`** — bold file headings, bright green additions, bright red
+removals, dim context:
+
+![dotctl diff](docs/assets/diff.svg)
+
+**`dotctl apply`** — a pending-change table plus a real yes/no prompt:
+
+![dotctl apply](docs/assets/apply.svg)
+
+**`dotctl doctor`** — environment, capabilities, package managers, manifest,
+and state as separate check tables:
+
+![dotctl doctor](docs/assets/doctor.svg)
+
+Colors, icons, borders, and animation are only used when stdout is a terminal.
+`--no-color`, `NO_COLOR=1`, `--json`, and any pipe or redirect all get clean,
+script-friendly output. That means this stays safe:
+
+```sh
+dotctl diff > changes.diff
+dotctl status --json | jq .changed
+```
+
+The SVG files above are static previews maintained in `docs/assets/`; animated
+GIFs can be dropped in alongside them without changing the commands.
+
+---
+
 ## Install
 
 You can either download a pre-built binary or build it from source.
@@ -260,7 +298,8 @@ Useful flags:
 
 - `--repo PATH` — the repo folder, when you are not standing in it.
 - `--profile NAME` — use a profile for one run.
-- `--json` — machine-readable output.
+- `--json` — machine-readable output (no colors, no tables, no prompts).
+- `--no-color` — plain output even on a terminal (also honours `NO_COLOR`).
 - `--force` — overwrite files that somebody else changed.
 - `--keep` — leave those files alone instead.
 - `--offline` — never run package manager commands.
@@ -434,7 +473,8 @@ quotes and table order.
 
 ```
 cmd/dotctl          the program entry point
-internal/cli        commands and wiring
+internal/cli        commands and wiring (presentation in output.go)
+internal/tui        colors, tables, spinners, and interactive prompts
 internal/manifest   schema, validation, profiles, OS overlays
 internal/path       safe path handling for both OSes
 internal/fs         filesystem layer + fake layer for dry runs
@@ -445,6 +485,7 @@ internal/crypto     age encryption and the vault
 internal/template   small template engine
 internal/pkgmgr     package manager adapters
 pkg/dotctl          small stable API for embedding
+docs/assets         static UX previews used by this README
 ```
 
 Design details: [ARCHITECTURE.md](ARCHITECTURE.md).

@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dotctl/dotctl/internal/apply"
+	"github.com/dotctl/dotctl/internal/tui"
 )
 
 func newBackupCmd(cfg *Config) *cobra.Command {
@@ -32,7 +33,19 @@ func newBackupCmd(cfg *Config) *cobra.Command {
 					return cfg.printJSON(list)
 				}
 				if len(list) == 0 {
-					cfg.printf("no backups\n")
+					cfg.infof("no backups")
+					return nil
+				}
+				if cfg.ui().Fancy {
+					rows := make([][]string, 0, len(list))
+					for _, s := range list {
+						rows = append(rows, []string{s.ID, s.CreatedAt.Format("2006-01-02 15:04:05"), fmt.Sprintf("%d", len(s.Entries))})
+					}
+					cfg.title("dotctl backups")
+					cfg.printf("%s\n", cfg.ui().RenderTable(tui.TableSpec{
+						Headers: []string{"SNAPSHOT", "CREATED", "ENTRIES"},
+						Rows:    rows,
+					}))
 					return nil
 				}
 				for _, s := range list {
@@ -58,7 +71,7 @@ func newBackupCmd(cfg *Config) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				cfg.printf("restored %d entries\n", n)
+				cfg.successf("restored %d entries", n)
 				return nil
 			},
 		},
@@ -79,7 +92,7 @@ func newBackupCmd(cfg *Config) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				cfg.printf("pruned %d snapshots (keeping %d)\n", n, keep)
+				cfg.successf("pruned %d snapshots (keeping %d)", n, keep)
 				return nil
 			},
 		},

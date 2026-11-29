@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="400" viewBox="0 0 920 400" role="img" aria-label="dotctl status output">
+  <rect width="920" height="400" rx="14" fill="#0b0f19"/>
+  <rect width="920" height="38" rx="14" fill="#161b22"/>
+  <rect y="26" width="920" height="12" fill="#161b22"/>
+  <circle cx="24" cy="19" r="6" fill="#ef4444"/>
+  <circle cx="46" cy="19" r="6" fill="#eab308"/>
+  <circle cx="68" cy="19" r="6" fill="#22c55e"/>
+  <text x="94" y="24" fill="#8b949e" font-family="Consolas, Menlo, monospace" font-size="13">dotctl status</text>
+  <g font-family="Consolas, Menlo, monospace" font-size="15">
+    <text x="26" y="74" fill="#8b5cf6" font-weight="bold">dotctl status</text>
+    <text x="26" y="92" fill="#6b7280">──────────────</text>
+    <text x="26" y="120" fill="#e5e7eb">profile: <tspan fill="#06b6d4">personal</tspan></text>
+    <text x="26" y="142" fill="#e5e7eb">entries: 4 (2 up to date, 2 need changes)</text>
+
+    <text x="26" y="184" fill="#6b7280">╭───────────┬────────────────────┬───────────────╮</text>
+    <text x="26" y="206" fill="#8b5cf6" font-weight="bold">│ ID        │ TARGET PATH        │ STATUS        │</text>
+    <text x="26" y="228" fill="#6b7280">├───────────┼────────────────────┼───────────────┤</text>
+    <text x="26" y="250" fill="#e5e7eb">│ bashrc    │ <tspan fill="#06b6d4">~/.bashrc</tspan>          │ <tspan fill="#22c55e" font-weight="bold">[ IN SYNC ]</tspan>   │</text>
+    <text x="26" y="272" fill="#e5e7eb">│ gitconfig │ <tspan fill="#06b6d4">~/.gitconfig</tspan>       │ <tspan fill="#eab308" font-weight="bold">[ MODIFIED ]</tspan>  │</text>
+    <text x="26" y="294" fill="#e5e7eb">│ nvim      │ <tspan fill="#06b6d4">~/.config/nvim</tspan>     │ <tspan fill="#eab308" font-weight="bold">[ MODIFIED ]</tspan>  │</text>
+    <text x="26" y="316" fill="#e5e7eb">│ starship  │ <tspan fill="#06b6d4">~/.config/starship</tspan> │ <tspan fill="#22c55e" font-weight="bold">[ IN SYNC ]</tspan>   │</text>
+    <text x="26" y="338" fill="#6b7280">╰───────────┴────────────────────┴───────────────╯</text>
+  </g>
+</svg>

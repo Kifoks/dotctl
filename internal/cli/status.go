@@ -63,16 +63,15 @@ func newStatusCmd(cfg *Config) *cobra.Command {
 				})
 			}
 
+			cfg.title("dotctl status")
 			cfg.printf("profile: %s\n", r.Profile)
-			cfg.printf("entries: %d (%d up to date, %d need changes)\n", len(plan.Entries), len(upToDate), len(changed))
-			for _, id := range changed {
-				cfg.printf("  needs change: %s\n", id)
+			cfg.printf("entries: %d (%d up to date, %d need changes)\n",
+				len(plan.Entries), len(upToDate), len(changed))
+			if table := cfg.statusTable(plan); table != "" {
+				cfg.printf("\n%s\n", table)
 			}
-			for _, id := range plan.Conflicts {
-				cfg.printf("  conflict:     %s\n", id)
-			}
-			for _, id := range skipped {
-				cfg.printf("  skipped:      %s\n", id)
+			if len(plan.Conflicts) > 0 {
+				cfg.warn("%d conflicted entries; rerun apply with --force or --keep", len(plan.Conflicts))
 			}
 			if len(r.Packages) > 0 {
 				cfg.printf("packages: %v\n", r.ManagerNames())

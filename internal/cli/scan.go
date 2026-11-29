@@ -59,16 +59,24 @@ func runScan(ctx context.Context, cfg *Config, write, review, includePrivate, ad
 	}
 
 	scanner := scan.New()
-	res, err := scanner.Run(ctx, scan.Env{
-		Platform: cfg.platform(),
-		FS:       cfg.fsys,
-		Home:     home,
-		Cfg:      scanCfg,
+	var res scan.Result
+	err = cfg.ui().Spinner(ctx, "Scanning system for configs and package managers...", func(ctx context.Context) error {
+		result, scanErr := scanner.Run(ctx, scan.Env{
+			Platform: cfg.platform(),
+			FS:       cfg.fsys,
+			Home:     home,
+			Cfg:      scanCfg,
+		})
+		if scanErr != nil {
+			return scanErr
+		}
+		result.Managers = scan.DetectManagers(ctx, cfg.registry(ctx))
+		res = result
+		return nil
 	})
 	if err != nil {
 		return exitErr(1, "scan: %v", err)
 	}
-	res.Managers = scan.DetectManagers(ctx, cfg.registry(ctx))
 
 	merged := scan.Merge(existing, res, cfg.platform().OS(), home)
 	data, err := manifest.Encode(merged)
@@ -127,18 +135,18 @@ func runScan(ctx context.Context, cfg *Config, write, review, includePrivate, ad
 	} else {
 		switch {
 		case write:
-			cfg.printf("wrote %s\n", mPath)
+			cfg.successf("wrote %s", mPath)
 			if adopt {
 				printAdoption(cfg, adoptResult)
 			}
-			cfg.printf("%s", scan.Review(existing, merged))
+			cfg.printf("%s", cfg.colorizeDiffText(scan.Review(existing, merged)))
 		case review:
 			oldText := ""
 			if existing != nil {
 				oldText = string(mustEncode(existing))
 			}
 			diff, _ := diffText(mPath.String(), oldText, string(data))
-			cfg.printf("%s", diff)
+			cfg.printf("%s", cfg.colorizeDiffText(diff))
 		default:
 			if len(res.Warnings) > 0 {
 				for _, w := range res.Warnings {
@@ -150,7 +158,13 @@ func runScan(ctx context.Context, cfg *Config, write, review, includePrivate, ad
 	}
 
 	if !write {
-		cfg.printf("%s", candidateSummary(res))
+		if cfg.ui().Fancy {
+			if table := cfg.candidateTable(res); table != "" {
+				cfg.printf("\n%s\n", table)
+			}
+		} else {
+			cfg.printf("%s", candidateSummary(res))
+		}
 	}
 	if adoptErr != nil {
 		return exitErr(1, "scan: adopt: %v", adoptErr)
@@ -182,14 +196,14 @@ func adoptionJSON(r scan.AdoptResult) map[string]any {
 
 // printAdoption reports what `scan --adopt` copied and link-replaced.
 func printAdoption(cfg *Config, r scan.AdoptResult) {
-	for _, a := range r.Adopted {
-		cfg.printf("adopted %s -> %s (%s)\n", a.Target, a.Source, a.Strategy)
+	if table := cfg.adoptionTable(r); table != "" {
+		cfg.printf("\n%s\n", table)
 	}
 	for _, s := range r.Skipped {
 		cfg.warn("not adopted %s: %s", s.Target, s.Reason)
 	}
 	if r.BackupID != "" {
-		cfg.printf("backup   %s\n", r.BackupID)
+		cfg.infof("backup %s", r.BackupID)
 	}
 }
 

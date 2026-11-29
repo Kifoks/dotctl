@@ -43,7 +43,8 @@ func newSecretCmd(cfg *Config) *cobra.Command {
 			if err := crypto.WriteIdentityFile(cmd.Context(), cfg.fsys, abs, key); err != nil {
 				return cryptoErr("%v", err)
 			}
-			cfg.printf("wrote %s\nrecipient: %s\n", abs, key.Recipient)
+			cfg.successf("wrote %s", abs)
+			cfg.infof("recipient: %s", key.Recipient)
 			return nil
 		},
 	}
@@ -93,7 +94,7 @@ func newSecretCmd(cfg *Config) *cobra.Command {
 				}
 				return err
 			}
-			cfg.printf("encrypted %s -> %s\n", src, dst)
+			cfg.successf("encrypted %s -> %s", src, dst)
 			return nil
 		},
 	}
@@ -149,7 +150,7 @@ func newSecretCmd(cfg *Config) *cobra.Command {
 				return err
 			}
 			if vault == nil {
-				cfg.printf("no vault configured\n")
+				cfg.infof("no vault configured")
 				return nil
 			}
 			names := vault.Names()
@@ -195,7 +196,7 @@ func newSecretCmd(cfg *Config) *cobra.Command {
 			if err := crypto.SaveVault(ctx, cfg.fsys, vp, eng, vault); err != nil {
 				return cryptoErr("%v", err)
 			}
-			cfg.printf("stored %s in %s\n", args[0], vp)
+			cfg.successf("stored %s in %s", args[0], vp)
 			return nil
 		},
 	}

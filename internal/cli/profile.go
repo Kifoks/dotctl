@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dotctl/dotctl/internal/manifest"
+	"github.com/dotctl/dotctl/internal/tui"
 )
 
 func newProfileCmd(cfg *Config) *cobra.Command {
@@ -31,6 +32,26 @@ func newProfileCmd(cfg *Config) *cobra.Command {
 				if cfg.JSON {
 					return cfg.printJSON(map[string]any{"default": m.DefaultProfile, "active": active, "profiles": names})
 				}
+				if cfg.ui().Fancy && len(names) > 0 {
+					rows := make([][]string, 0, len(names))
+					kinds := make([]tui.Kind, 0, len(names))
+					for _, name := range names {
+						status := ""
+						kind := tui.KindMuted
+						if name == active {
+							status, kind = "[ ACTIVE ]", tui.KindSuccess
+						}
+						rows = append(rows, []string{name, status})
+						kinds = append(kinds, kind)
+					}
+					cfg.title("dotctl profiles")
+					cfg.printf("%s\n", cfg.ui().RenderTable(tui.TableSpec{
+						Headers: []string{"PROFILE", "STATUS"},
+						Rows:    rows,
+						Kinds:   map[int][]tui.Kind{1: kinds},
+					}))
+					return nil
+				}
 				for _, name := range names {
 					marker := " "
 					if name == active {
@@ -39,7 +60,7 @@ func newProfileCmd(cfg *Config) *cobra.Command {
 					cfg.printf("%s %s\n", marker, name)
 				}
 				if len(names) == 0 {
-					cfg.printf("(no profiles defined)\n")
+					cfg.infof("(no profiles defined)")
 				}
 				return nil
 			},
@@ -66,7 +87,7 @@ func newProfileCmd(cfg *Config) *cobra.Command {
 				if err := manifest.Save(ctx, cfg.fsys, p, m); err != nil {
 					return err
 				}
-				cfg.printf("default profile: %s\n", name)
+				cfg.successf("default profile: %s", name)
 				return nil
 			},
 		},
