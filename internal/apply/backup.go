@@ -64,12 +64,27 @@ func (b *Backup) Begin(ctx context.Context) (*SnapshotManifest, error) {
 	return &SnapshotManifest{ID: id, CreatedAt: now}, nil
 }
 
-// SaveTarget records the current state of target into the snapshot. Directories
-// are recorded as kind only; files are copied into the blob store.
+// SaveTarget records the current state of target into the snapshot. Directory
+// trees are recorded recursively, so a restore brings back their contents and
+// not just an empty directory. Files are copied into the blob store.
 func (b *Backup) SaveTarget(ctx context.Context, s *SnapshotManifest, target path.AbsPath, info fs.FileInfo) error {
 	switch info.Kind {
 	case fs.KindDir:
 		s.Entries = append(s.Entries, SnapshotEntry{Target: target.String(), Kind: "dir", Mode: osFileMode(info.Mode)})
+		entries, err := b.f.ReadDir(ctx, target)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			childInfo, err := b.f.Lstat(ctx, entry.Path)
+			if err != nil {
+				return err
+			}
+			if err := b.SaveTarget(ctx, s, entry.Path, childInfo); err != nil {
+				return err
+			}
+		}
+		return nil
 	case fs.KindSymlink:
 		s.Entries = append(s.Entries, SnapshotEntry{Target: target.String(), Kind: "symlink", Link: info.Link.String()})
 	case fs.KindFile:
