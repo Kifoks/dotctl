@@ -27,8 +27,10 @@ binary on Windows 11 (amd64).
 | Ignore globs, dedup, stable source mapping | done |
 | Manifest merge (never deletes, never rewrites user choices) | done, tested |
 | `scan` / `--write` / `--review` / `--json` | done, verified |
+| `scan --write --adopt` (copy into repo, backup originals, link/replace) | done, tested |
 | age engine (armor, X25519, scrypt passphrase) | done, tested |
 | Vault (encrypted TOML), `secret keygen/add/list/encrypt/decrypt` | done, verified |
+| `secret rekey` (vault + all `.age` files, atomic temp+rename) | done, tested |
 | SSH private keys opt-in, proposed encrypted | done |
 | `.gitignore` generation, BOM tolerance | done |
 
@@ -46,6 +48,7 @@ binary on Windows 11 (amd64).
 | Package adapters apt/cargo/npm/winget/scoop(+choco) | done |
 | Availability model (`CLIMissing`, `UnsupportedOS`, `Broken`, …) | done |
 | `status`, `doctor`, `backup`, `profile` commands | done |
+| `add` (adopt a local file, `--encrypt`/`--template`, idempotent) | done, tested |
 | `[[scripts]]` gated behind `--allow-scripts` | done (not yet e2e tested) |
 
 ## M4 - hardening and distribution
@@ -60,8 +63,8 @@ binary on Windows 11 (amd64).
 | `windows-latest` integration matrix (symlink on/off, long paths) | not implemented |
 | Windows `rsrc.syso` with `longPathAware` + `asInvoker` | not implemented (build step documented) |
 | Authenticode / cosign signing, winget + scoop publishing | not implemented |
-| `secret rekey`, interactive password prompt, keyring backends | not implemented |
-| `add`/`edit` commands, `manifest migrate` | not implemented |
+| interactive password prompt, keyring backends | not implemented |
+| `edit` command, `manifest migrate` | not implemented |
 | Golden testdata trees (`testdata/golden`) and `testscript` suites | not implemented |
 
 ## Known deviations from the design document

@@ -106,7 +106,7 @@ type Engine struct {
 	Profile string
 
 	Renderer template.Renderer
-	Crypto   *crypto.Engine
+	Crypto   crypto.Engine
 	Vault    func(string) (string, error)
 	Caps     platform.Capabilities
 

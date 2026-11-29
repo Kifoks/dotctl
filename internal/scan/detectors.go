@@ -74,7 +74,7 @@ func (shellDetector) Detect(ctx context.Context, env Env) ([]Candidate, error) {
 		}
 		out = append(out, Candidate{
 			ID: c.ID, Source: path.RelPath("shell/" + c.ID), Target: c.Path,
-			Kind: manifest.KindFile, Confidence: High,
+			Kind: manifest.KindFile, Managed: true, Confidence: High,
 			Note: "detected via " + c.Detected,
 		})
 	}

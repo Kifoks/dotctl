@@ -115,26 +115,32 @@ dotctl scan --review
 Nothing is written yet. This prints a diff of the `manifest.toml` dotctl *would*
 write. Read it. Delete lines you do not want.
 
-### 4. Write the list
+### 4. Write the list and adopt the files
 
 ```sh
-dotctl scan --write
+dotctl scan --write --adopt
 ```
 
-This backs up the old manifest and writes the new one.
+This backs up the old manifest, writes the new one, and copies each discovered
+file into the repository folder the manifest suggests. Then it replaces the
+original with a link to the repo (or an overwritten copy when symlinks are
+unavailable or `link_strategy = "copy"`). Every original is saved under
+`.dotctl/backups` first, and an existing repository file is never overwritten
+unless you add `--force`.
 
-Now copy the real files into the repo, into the folders the manifest suggests.
-For example, if the manifest says:
+For example, `~/.gitconfig` becomes `git/gitconfig` in the repo, and
+`~/.gitconfig` links to it.
 
-```toml
-source = "git/gitconfig"
-target = "${HOME}/.gitconfig"
+If you prefer to review before anything is copied, run `dotctl scan --write`
+first (manifest only), then adopt files one at a time:
+
+```sh
+dotctl add ~/.gitconfig          # copy it and add a [[dotfiles]] entry
+dotctl add ~/.npmrc --encrypt    # store it as age ciphertext
 ```
 
-then copy `~/.gitconfig` to `dotfiles/git/gitconfig`.
-
-> `scan` points at files. It does not move or copy them for you. You stay in
-> control of what enters the repo.
+> `scan --adopt` handles regular discovered files. Encrypted, templated, and
+> directory-tree entries are reported and left for `dotctl add` or manual setup.
 
 ### 5. Preview the result
 
@@ -236,6 +242,7 @@ Only Linux and Windows paths are understood. That is on purpose.
 | `dotctl scan` | Finds configs and package managers | yes, reads only |
 | `dotctl scan --review` | Shows the manifest diff | yes |
 | `dotctl scan --write` | Writes the manifest (backs up the old one) | yes |
+| `dotctl scan --write --adopt` | Also copies files into the repo and links them back | backs up originals first |
 | `dotctl apply --dry-run` | Shows what would change | yes, writes nothing |
 | `dotctl diff` | Same as `apply --dry-run` | yes |
 | `dotctl apply` | Changes the computer to match the list | use preview first |

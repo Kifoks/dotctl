@@ -107,6 +107,7 @@ func NewRoot(cfg *Config) *cobra.Command {
 		newVersionCmd(cfg),
 		newInitCmd(cfg),
 		newScanCmd(cfg),
+		newAddCmd(cfg),
 		newApplyCmd(cfg),
 		newDiffCmd(cfg),
 		newStatusCmd(cfg),
@@ -380,7 +381,7 @@ func secretLookup(v *crypto.Vault, refs []manifest.SecretRef) func(string) (stri
 }
 
 // cryptoEngine builds an age engine and loads the vault.
-func (c *Config) cryptoEngine(ctx context.Context, r *manifest.Resolved) (*crypto.Engine, *crypto.Vault, error) {
+func (c *Config) cryptoEngine(ctx context.Context, r *manifest.Resolved) (crypto.Engine, *crypto.Vault, error) {
 	home, err := c.homeDir(ctx)
 	if err != nil {
 		return nil, nil, err

@@ -201,7 +201,7 @@ func newSecretCmd(cfg *Config) *cobra.Command {
 	}
 	add.Flags().StringVar(&value, "value", "", "secret value")
 
-	cmd.AddCommand(keygen, encrypt, decrypt, list, add)
+	cmd.AddCommand(keygen, encrypt, decrypt, list, add, newSecretRekeyCmd(cfg))
 	return cmd
 }
 

@@ -70,6 +70,47 @@ type Result struct {
 	Warnings   []string
 }
 
+// AdoptConfig describes one `scan --write --adopt` run.
+type AdoptConfig struct {
+	FS           fs.FS
+	Repo         path.AbsPath
+	OS           platform.OS
+	Caps         platform.Capabilities
+	LinkStrategy string
+	Force        bool
+	// BackupDir is where original targets are preserved before replacement.
+	BackupDir path.AbsPath
+	// Candidates are the managed files discovered by the detectors.
+	Candidates []Candidate
+	// Entries are the merged manifest entries the candidates map onto.
+	Entries []manifest.Dotfile
+}
+
+// AdoptedFile records one successfully adopted target.
+type AdoptedFile struct {
+	ID       string
+	Source   path.RelPath
+	Target   path.AbsPath
+	Strategy string
+}
+
+// SkippedAdoption records one candidate that was not adopted.
+type SkippedAdoption struct {
+	ID     string
+	Target path.AbsPath
+	Reason string
+}
+
+// AdoptResult is what `scan --write --adopt` did.
+type AdoptResult struct {
+	Adopted  []AdoptedFile
+	Skipped  []SkippedAdoption
+	BackupID string
+}
+
+// Empty reports whether no file was adopted.
+func (r AdoptResult) Empty() bool { return len(r.Adopted) == 0 }
+
 // Scanner runs detectors.
 type Scanner struct {
 	Detectors []Detector

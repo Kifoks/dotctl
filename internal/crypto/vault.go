@@ -82,7 +82,7 @@ func ParseVault(plain []byte) (*Vault, error) {
 
 // LoadVault reads and decrypts a vault file. A missing vault is an empty
 // vault: the first `secret add` creates it.
-func LoadVault(ctx context.Context, f fs.FS, p path.AbsPath, eng *Engine) (*Vault, error) {
+func LoadVault(ctx context.Context, f fs.FS, p path.AbsPath, eng Engine) (*Vault, error) {
 	cipher, err := f.ReadFile(ctx, p)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -103,7 +103,7 @@ func LoadVault(ctx context.Context, f fs.FS, p path.AbsPath, eng *Engine) (*Vaul
 }
 
 // SaveVault encrypts and atomically writes a vault file.
-func SaveVault(ctx context.Context, f fs.FS, p path.AbsPath, eng *Engine, v *Vault) error {
+func SaveVault(ctx context.Context, f fs.FS, p path.AbsPath, eng Engine, v *Vault) error {
 	plain, err := EncodeVault(v)
 	if err != nil {
 		return err
@@ -120,7 +120,7 @@ func SaveVault(ctx context.Context, f fs.FS, p path.AbsPath, eng *Engine, v *Vau
 }
 
 // EncryptBytesFile encrypts a plaintext repo file into ciphertext bytes.
-func EncryptBytesFile(eng *Engine, plain []byte) ([]byte, error) {
+func EncryptBytesFile(eng Engine, plain []byte) ([]byte, error) {
 	return eng.EncryptBytes(context.Background(), plain)
 }
 

@@ -16,21 +16,25 @@ import (
 )
 
 func newScanCmd(cfg *Config) *cobra.Command {
-	var write, review, includePrivate bool
+	var write, review, includePrivate, adopt bool
 	cmd := &cobra.Command{
 		Use:   "scan",
 		Short: "Detect configs and package managers, propose a manifest",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runScan(cmd.Context(), cfg, write, review, includePrivate)
+			return runScan(cmd.Context(), cfg, write, review, includePrivate, adopt)
 		},
 	}
 	cmd.Flags().BoolVar(&write, "write", false, "write the merged manifest (backs up the old one)")
 	cmd.Flags().BoolVar(&review, "review", false, "print a diff instead of the full manifest")
 	cmd.Flags().BoolVar(&includePrivate, "include-private-keys", false, "propose SSH private keys (encrypted)")
+	cmd.Flags().BoolVar(&adopt, "adopt", false, "copy discovered files into the repo and replace them with links (requires --write)")
 	return cmd
 }
 
-func runScan(ctx context.Context, cfg *Config, write, review, includePrivate bool) error {
+func runScan(ctx context.Context, cfg *Config, write, review, includePrivate, adopt bool) error {
+	if adopt && !write {
+		return exitErr(2, "scan: --adopt requires --write")
+	}
 	home, err := cfg.homeDir(ctx)
 	if err != nil {
 		return err
@@ -72,18 +76,26 @@ func runScan(ctx context.Context, cfg *Config, write, review, includePrivate boo
 		return exitErr(2, "%v", err)
 	}
 
-	if cfg.JSON {
-		if err := cfg.printJSON(map[string]any{
-			"candidates": res.Candidates,
-			"managers":   res.Managers,
-			"warnings":   res.Warnings,
-			"manifest":   string(data),
-		}); err != nil {
-			return err
+	// Adopt before writing the manifest, so a manifest is only published for
+	// sources that were actually considered.
+	var adoptResult scan.AdoptResult
+	var adoptErr error
+	if write && adopt {
+		caps, err := cfg.platform().Caps(ctx)
+		if err != nil {
+			return exitErr(1, "scan: detect link capabilities: %v", err)
 		}
-		if !write {
-			return nil
-		}
+		adoptResult, adoptErr = scan.Adopt(ctx, scan.AdoptConfig{
+			FS:           cfg.fsys,
+			Repo:         cfg.repo,
+			OS:           cfg.platform().OS(),
+			Caps:         caps,
+			LinkStrategy: merged.EffectiveSettings().LinkStrategy,
+			Force:        cfg.Force,
+			BackupDir:    cfg.repo.Join(".dotctl/backups"),
+			Candidates:   res.Candidates,
+			Entries:      merged.Dotfiles,
+		})
 	}
 
 	if write {
@@ -97,28 +109,88 @@ func runScan(ctx context.Context, cfg *Config, write, review, includePrivate boo
 		if err := cfg.fsys.WriteFile(ctx, mPath, data, fs.WriteOptions{Mode: 0o644, Overwrite: true}); err != nil {
 			return exitErr(1, "write manifest: %v", err)
 		}
-		cfg.printf("wrote %s\n", mPath)
-		cfg.printf("%s", scan.Review(existing, merged))
-	} else if review {
-		oldText := ""
-		if existing != nil {
-			oldText = string(mustEncode(existing))
+	}
+
+	if cfg.JSON {
+		payload := map[string]any{
+			"candidates": res.Candidates,
+			"managers":   res.Managers,
+			"warnings":   res.Warnings,
+			"manifest":   string(data),
 		}
-		diff, _ := diffText(mPath.String(), oldText, string(data))
-		cfg.printf("%s", diff)
+		if write && adopt {
+			payload["adoption"] = adoptionJSON(adoptResult)
+		}
+		if err := cfg.printJSON(payload); err != nil {
+			return err
+		}
 	} else {
-		if len(res.Warnings) > 0 {
-			for _, w := range res.Warnings {
-				cfg.warn("%s", w)
+		switch {
+		case write:
+			cfg.printf("wrote %s\n", mPath)
+			if adopt {
+				printAdoption(cfg, adoptResult)
 			}
+			cfg.printf("%s", scan.Review(existing, merged))
+		case review:
+			oldText := ""
+			if existing != nil {
+				oldText = string(mustEncode(existing))
+			}
+			diff, _ := diffText(mPath.String(), oldText, string(data))
+			cfg.printf("%s", diff)
+		default:
+			if len(res.Warnings) > 0 {
+				for _, w := range res.Warnings {
+					cfg.warn("%s", w)
+				}
+			}
+			cfg.printf("%s\n", data)
 		}
-		cfg.printf("%s\n", data)
 	}
 
 	if !write {
 		cfg.printf("%s", candidateSummary(res))
 	}
+	if adoptErr != nil {
+		return exitErr(1, "scan: adopt: %v", adoptErr)
+	}
 	return nil
+}
+
+// adoptionJSON renders the adoption report for --json.
+func adoptionJSON(r scan.AdoptResult) map[string]any {
+	adopted := make([]map[string]any, 0, len(r.Adopted))
+	for _, a := range r.Adopted {
+		adopted = append(adopted, map[string]any{
+			"id": a.ID, "source": string(a.Source),
+			"target": a.Target.String(), "strategy": a.Strategy,
+		})
+	}
+	skipped := make([]map[string]any, 0, len(r.Skipped))
+	for _, s := range r.Skipped {
+		skipped = append(skipped, map[string]any{
+			"id": s.ID, "target": s.Target.String(), "reason": s.Reason,
+		})
+	}
+	return map[string]any{
+		"adopted":   adopted,
+		"skipped":   skipped,
+		"backup_id": r.BackupID,
+	}
+}
+
+// printAdoption reports what `scan --adopt` copied and link-replaced.
+func printAdoption(cfg *Config, r scan.AdoptResult) {
+	for _, a := range r.Adopted {
+		cfg.printf("adopted %s -> %s (%s)\n", a.Target, a.Source, a.Strategy)
+	}
+	for _, s := range r.Skipped {
+		cfg.warn("not adopted %s: %s", s.Target, s.Reason)
+	}
+	if r.BackupID != "" {
+		cfg.printf("backup   %s\n", r.BackupID)
+	}
 }
 
 // loadManifestOptional finds the repo/manifest without failing when absent.
