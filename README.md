@@ -52,7 +52,17 @@ It does **not**:
 
 ## Install
 
-You need Go **1.26 or newer** to build it. There are no official downloads yet.
+You can either download a pre-built binary or build it from source.
+
+### Option 1: Pre-built binaries (Recommended)
+
+Download the latest `.zip` (for Windows) or `.tar.gz` (for Linux) archive from the [Releases page](https://github.com/Kifoks/dotctl/releases). Extract the executable and place it somewhere in your `PATH`.
+
+> **Note:** The Windows binary is not signed with a commercial certificate. Windows SmartScreen may show a warning. Click **"More info"** and then **"Run anyway"**. You can verify the file's integrity using the provided `checksums.txt`.
+
+### Option 2: Build from source
+
+You need Go **1.26 or newer** to build it.
 
 **Linux or Windows, one command build:**
 
