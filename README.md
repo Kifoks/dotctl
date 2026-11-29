@@ -529,9 +529,29 @@ Every error follows `dotctl: <command>: <what failed>: <why> (hint: <next step>)
 Rerun with `-vv` to print the wrapped error chain, or `-vvv` to include a stack
 trace.
 
----
+## Safety and disclaimer
 
-## How the code is organised
+**dotctl modifies and replaces files on your system.** It is early-stage
+software (alpha). Before using it:
+
+- **Make your own backups first.** dotctl keeps its own backups, but they live
+  in the same state folder and are not a substitute for a real backup.
+- **Run `dotctl apply --dry-run`** (or `dotctl diff`) and read the output
+  before every real apply.
+- **Do not point it at system files** (`/etc`, `C:\\Windows`, registry, etc.).
+  dotctl is meant for your user config, not the operating system.
+- **Do not use it on a machine you cannot afford to reimage** until you trust
+  it.
+
+dotctl is released under the MIT license, **as is, without warranty of any
+kind**. The author is not liable for data loss, broken configurations, or any
+other damage caused by using this tool. If you need guarantees, review the
+code and test it in a disposable environment first.
+
+If you are under 18, ask a parent or guardian before running tools that
+change system files.
+
+---
 
 ```
 cmd/dotctl          the program entry point
