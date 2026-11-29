@@ -2,7 +2,10 @@ package cli
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -164,11 +167,16 @@ func newSecretCmd(cfg *Config) *cobra.Command {
 		},
 	}
 
-	var value string
+	var value, valueFile string
+	var fromStdin bool
 	add := &cobra.Command{
 		Use:   "add <name>",
 		Short: "Add or update a secret in the vault",
-		Args:  cobra.ExactArgs(1),
+		Long: "Add or update a secret in the vault.\n" +
+			"Read the value from stdin (--stdin) or a file (--value-file) so it does\n" +
+			"not appear in the process list or shell history; --value is kept for\n" +
+			"compatibility but leaks the secret to other processes and history.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			r, err := cfg.resolveManifest(ctx)
@@ -185,10 +193,11 @@ func newSecretCmd(cfg *Config) *cobra.Command {
 			if !eng.CanEncrypt() {
 				return cryptoErr("no recipients configured")
 			}
-			if value == "" {
-				return cryptoErr("--value is required (dotctl never prompts for secret values)")
+			secretValue, err := readSecretValue(ctx, cfg, value, valueFile, fromStdin)
+			if err != nil {
+				return err
 			}
-			vault.Set(args[0], value)
+			vault.Set(args[0], secretValue)
 			vp, err := cfg.resolveRepoRelative(ctx, r.Secrets.Vault)
 			if err != nil {
 				return cryptoErr("%v", err)
@@ -200,10 +209,66 @@ func newSecretCmd(cfg *Config) *cobra.Command {
 			return nil
 		},
 	}
-	add.Flags().StringVar(&value, "value", "", "secret value")
+	add.Flags().StringVar(&value, "value", "", "secret value (WARNING: visible in the process list and shell history; prefer --stdin or --value-file)")
+	add.Flags().StringVar(&valueFile, "value-file", "", "read the secret value from this file")
+	add.Flags().BoolVar(&fromStdin, "stdin", false, "read the secret value from stdin")
 
 	cmd.AddCommand(keygen, encrypt, decrypt, list, add, newSecretRekeyCmd(cfg))
 	return cmd
+}
+
+// readSecretValue returns the secret from exactly one of the supported
+// sources, trimming a trailing newline so pipe and file input stay clean.
+func readSecretValue(ctx context.Context, cfg *Config, value, valueFile string, fromStdin bool) (string, error) {
+	sources := 0
+	for _, used := range []bool{value != "", valueFile != "", fromStdin} {
+		if used {
+			sources++
+		}
+	}
+	if sources == 0 {
+		return "", cryptoErr("no secret value given (use --stdin, --value-file, or the insecure --value)")
+	}
+	if sources > 1 {
+		return "", cryptoErr("give only one of --value, --value-file, and --stdin")
+	}
+	if valueFile != "" {
+		home, err := cfg.homeDir(ctx)
+		if err != nil {
+			return "", cryptoErr("cannot resolve --value-file %s: %v", valueFile, err)
+		}
+		vp, err := resolveAddPath(valueFile, home)
+		if err != nil {
+			return "", cryptoErr("resolve --value-file %s: %v", valueFile, err)
+		}
+		data, err := os.ReadFile(vp.Native())
+		if err != nil {
+			return "", cryptoErr("read --value-file %s: %v", valueFile, err)
+		}
+		return strings.TrimRight(string(data), "\r\n"), nil
+	}
+	if fromStdin {
+		in := cfg.In
+		if in == nil {
+			in = os.Stdin
+		}
+		data, err := io.ReadAll(io.LimitReader(in, 1<<20))
+		if err != nil {
+			return "", cryptoErr("read secret from stdin: %v", err)
+		}
+		if len(data) == 0 {
+			return "", cryptoErr("stdin was empty; the secret was not stored")
+		}
+		if len(data) == 1<<20 {
+			return "", cryptoErr("secret on stdin is larger than 1 MiB")
+		}
+		return strings.TrimRight(string(data), "\r\n"), nil
+	}
+	if value == "" {
+		return "", cryptoErr("the secret value is empty; nothing was stored")
+	}
+	fmt.Fprintln(cfg.Err, "warning: --value exposes the secret in the process list and shell history; use --stdin or --value-file next time")
+	return value, nil
 }
 
 // resolveFileArg resolves a CLI file argument, preferring the repo.

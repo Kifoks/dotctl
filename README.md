@@ -378,9 +378,13 @@ name = "github_token"
 ```
 
 ```sh
-dotctl secret add github_token --value "ghp_..."
+printf %s "$GITHUB_TOKEN" | dotctl secret add github_token --stdin
 dotctl secret list
 ```
+
+Use `--value-file PATH` to read the secret from a file instead. `--value` still
+works for backward compatibility, but it exposes the secret in the process list
+and shell history.
 
 In a template:
 
