@@ -83,9 +83,6 @@ dotctl diff > changes.diff
 dotctl status --json | jq .changed
 ```
 
-The SVG files above are static previews maintained in `docs/assets/`; animated
-GIFs can be dropped in alongside them without changing the commands.
-
 ---
 
 ## Install
@@ -144,6 +141,9 @@ This creates:
 - `.gitignore` — so secret keys never land in git
 - an age key — your secret key for decrypting secrets
 
+This is a bare skeleton: it does not manage any files yet. You need to run
+`dotctl scan` (or `dotctl add`) before `dotctl apply` has something to do.
+
 ### 3. Look at what dotctl found
 
 ```sh
@@ -179,17 +179,6 @@ dotctl add ~/.npmrc --encrypt    # store it as age ciphertext
 
 > `scan --adopt` handles regular discovered files. Encrypted, templated, and
 > directory-tree entries are reported and left for `dotctl add` or manual setup.
-
-If a manifest names a repository source that does not exist yet, `dotctl apply`
-stops with `Source file missing in repo` instead of reporting "already up to
-date". Copy the system file into the repo with:
-
-```sh
-dotctl apply --adopt-missing
-```
-
-That only copies regular files from the system into the repository; encrypted,
-templated, and tree sources must be restored or re-added.
 
 ### 5. Preview the result
 
@@ -279,7 +268,7 @@ Run `dotctl apply --profile work` to use the work profile for one run. Run
 | `${APPDATA}/Code/User/settings.json` | the Windows roaming app folder |
 | `/absolute/path` | exactly that path |
 
-Only Linux and Windows paths are understood. That is on purpose.
+Paths are resolved strictly for Linux and Windows. macOS is not supported.
 
 ---
 
@@ -291,7 +280,7 @@ Only Linux and Windows paths are understood. That is on purpose.
 | `dotctl scan` | Finds configs and package managers | yes, reads only |
 | `dotctl scan --review` | Shows the manifest diff | yes |
 | `dotctl scan --write` | Writes the manifest (backs up the old one) | yes |
-| `dotctl scan --write --adopt` | Also copies files into the repo and links them back (`--adopt` implies `--write`) | backs up originals first |
+| `dotctl scan --write --adopt` | Also copies files into the repo and links them back (`--adopt` implies `--write`) | careful (writes to system) |
 | `dotctl apply --dry-run` | Shows what would change | yes, writes nothing |
 | `dotctl diff` | Same as `apply --dry-run` | yes |
 | `dotctl apply` | Changes the computer to match the list | use preview first |
@@ -387,7 +376,8 @@ scripts and CI keep working.
 - Never commit `*.age.key`. `.gitignore` already covers it.
 - On Linux the key must be mode `0600` or dotctl refuses to use it.
 - Backups contain whatever dotctl replaced, including files rendered from secrets.
-  Treat the state folder as sensitive: it is not encrypted.
+  Treat the state folder as sensitive: it is not encrypted. If you don't manage
+  secrets, you don't need to worry about this.
 - dotctl cannot protect you from a machine that is already compromised.
 
 ---
@@ -464,6 +454,17 @@ replaces a scanned manifest (the old file is kept as `manifest.toml.bak`). Run
 `dotctl scan --write --adopt` to discover and adopt files, or `dotctl add <file>`
 one at a time.
 
+**A manifest names a repository source that does not exist yet.**
+`dotctl apply` stops with `Source file missing in repo` instead of reporting
+"already up to date". Copy the system file into the repo with:
+
+```sh
+dotctl apply --adopt-missing
+```
+
+That only copies regular files from the system into the repository; encrypted,
+templated, and tree sources must be restored or re-added.
+
 **"Already up to date" but I want to redo it.**
 Delete the target file and run apply again, or run `dotctl backup restore <id>`.
 
@@ -528,10 +529,8 @@ go vet ./...         # static checks
 make cross           # four target binaries
 ```
 
-The test list includes: path expansion, manifest round-trips, profile
-resolution, dry-run isolation, apply idempotency, drift detection, backup
-restore, age round-trips, template rendering, scan merging, and package adapter
-behaviour with a fake command runner.
+The test suite covers path and manifest handling, dry-run isolation, apply and
+backups, crypto, templates, scan merging, and package adapters.
 
 ---
 
