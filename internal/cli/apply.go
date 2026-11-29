@@ -306,6 +306,7 @@ func secretsRequired(r *manifest.Resolved) bool {
 func (c *Config) applyPackages(ctx context.Context, r *manifest.Resolved, store *apply.Store) ([]string, error) {
 	reg := c.registry(ctx)
 	var failed []string
+	recorded := false
 	names := make([]string, 0, len(r.Packages))
 	for name := range r.Packages {
 		names = append(names, name)
@@ -326,7 +327,8 @@ func (c *Config) applyPackages(ctx context.Context, r *manifest.Resolved, store 
 		m, ok := reg.Get(name)
 		if !ok {
 			c.warn("packages.%s: unknown package manager; skipped", name)
-			failed = append(failed, specsNames(specs)...)
+			failed = append(failed, requiredSpecNames(specs)...)
+			c.warnOptionalSkipped(name, specs, "unknown package manager")
 			continue
 		}
 		if c.Offline {
@@ -336,7 +338,8 @@ func (c *Config) applyPackages(ctx context.Context, r *manifest.Resolved, store 
 		rep := m.Probe(ctx)
 		if !rep.Usable() {
 			c.warn("packages.%s: %s (%s); skipped %d packages", name, rep.State, rep.Reason, len(specs))
-			failed = append(failed, specsNames(specs)...)
+			failed = append(failed, requiredSpecNames(specs)...)
+			c.warnOptionalSkipped(name, specs, fmt.Sprintf("package manager unavailable: %s", rep.State))
 			continue
 		}
 		var results []pkgmgr.Result
@@ -375,19 +378,32 @@ func (c *Config) applyPackages(ctx context.Context, r *manifest.Resolved, store 
 				c.successf("installed %s/%s", name, res.Spec.Name)
 				if store != nil {
 					store.RecordPackage(name, res.Spec.Name, res.Version)
+					recorded = true
 				}
 			case pkgmgr.AlreadyPresent:
 				c.log.Debug("already present", "manager", name, "package", res.Spec.Name)
+				if store != nil && res.Version != "" {
+					store.RecordPackage(name, res.Spec.Name, res.Version)
+					recorded = true
+				}
 			case pkgmgr.Failed:
+				if res.Spec.Optional {
+					c.warn("optional package %s/%s could not be installed: %v", name, res.Spec.Name, res.Err)
+					continue
+				}
 				failed = append(failed, name+"/"+res.Spec.Name)
 				c.warn("failed to install %s/%s: %v", name, res.Spec.Name, res.Err)
 			case pkgmgr.Skipped:
+				if res.Spec.Optional {
+					c.warn("optional package %s/%s skipped: %v", name, res.Spec.Name, res.Err)
+					continue
+				}
 				failed = append(failed, name+"/"+res.Spec.Name)
 				c.warn("skipped %s/%s: %v", name, res.Spec.Name, res.Err)
 			}
 		}
 	}
-	if len(failed) > 0 && store != nil {
+	if recorded && store != nil {
 		if err := store.Save(ctx); err != nil {
 			return failed, err
 		}
@@ -409,12 +425,27 @@ func specsOf(group manifest.PackageGroup) []pkgmgr.Spec {
 	return specs
 }
 
-func specsNames(specs []pkgmgr.Spec) []string {
+// requiredSpecNames lists packages that are not optional: only those count as
+// failures when the manager is unavailable. Optional packages degrade to a
+// warning and keep the exit code at 0 (ARCHITECTURE.md invariant 5).
+func requiredSpecNames(specs []pkgmgr.Spec) []string {
 	out := make([]string, 0, len(specs))
 	for _, s := range specs {
+		if s.Optional {
+			continue
+		}
 		out = append(out, s.Name)
 	}
 	return out
+}
+
+// warnOptionalSkipped reports optional packages that were not attempted.
+func (c *Config) warnOptionalSkipped(manager string, specs []pkgmgr.Spec, reason string) {
+	for _, s := range specs {
+		if s.Optional {
+			c.warn("packages.%s: optional %s skipped: %s", manager, s.Name, reason)
+		}
+	}
 }
 
 // runScripts executes post-apply hooks, honouring --allow-scripts.
