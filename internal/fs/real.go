@@ -300,15 +300,63 @@ func (r *RealFS) probeVolume(ctx context.Context, root path.AbsPath) (VolumeInfo
 		return VolumeInfo{}, err
 	}
 	vi.Root = root
-	dir, err := os.MkdirTemp("", "dotctl-probe-")
-	if err != nil {
+	// Probe on the probed volume, at a stable anchor such as the user cache
+	// directory. Probing in the system temp directory would describe a
+	// different volume and make Caps.Hardlink/Symlink lie; probing next to the
+	// target would create temporary directories in the repository or in the
+	// user's config directories during read-only commands such as status.
+	dir, cleanup := probeDir(root)
+	if dir == "" {
 		return vi, nil // capabilities stay false; caller degrades
 	}
-	defer os.RemoveAll(dir)
+	defer cleanup()
 	vi.HardlinkOK = probeHardlink(dir)
 	vi.SymlinkOK = probeSymlink(dir)
 	vi.JunctionOK = probeJunction(dir)
 	return vi, nil
+}
+
+// probeDir returns a fresh temporary directory on the requested volume, or ""
+// when no stable anchor is writable there. It only uses the user cache
+// directory, the home directory, and the volume root, never the repository or
+// a target directory, so read-only commands do not write next to user files.
+func probeDir(root path.AbsPath) (string, func()) {
+	var candidates []path.AbsPath
+	seen := map[string]bool{}
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		abs := path.AbsPath(cleanNative(p))
+		if seen[abs.String()] {
+			return
+		}
+		seen[abs.String()] = true
+		candidates = append(candidates, abs)
+	}
+	if cache, err := os.UserCacheDir(); err == nil {
+		add(cache)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		add(home)
+	}
+	add(root.String())
+
+	for _, c := range candidates {
+		if volumeRoot(c) != root {
+			continue
+		}
+		info, err := os.Stat(c.Native())
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		dir, err := os.MkdirTemp(c.Native(), ".dotctl-probe-")
+		if err != nil {
+			continue
+		}
+		return dir, func() { _ = os.RemoveAll(dir) }
+	}
+	return "", func() {}
 }
 
 func probeSymlink(dir string) bool {
@@ -353,15 +401,6 @@ func kindOf(m os.FileMode) Kind {
 	default:
 		return KindOther
 	}
-}
-
-// volumeRoot reduces a path to a volume-identifying root.
-func volumeRoot(p path.AbsPath) path.AbsPath {
-	s := p.String()
-	if len(s) >= 2 && s[1] == ':' {
-		return path.AbsPath(s[:2] + "/")
-	}
-	return "/"
 }
 
 // cleanNative converts a native path as returned by filepath.WalkDir into the

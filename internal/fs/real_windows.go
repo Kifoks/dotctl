@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -140,4 +141,28 @@ func writeJunctionReparse(linkAbs, targetAbs string) error {
 		return fmt.Errorf("set junction reparse point on %s: %w", linkAbs, err)
 	}
 	return nil
+}
+
+// volumeRoot reduces a path to its volume root, so that a hard link is only
+// attempted when source and target share a volume.
+func volumeRoot(p path.AbsPath) path.AbsPath {
+	s := p.String()
+	if strings.HasPrefix(s, "//") {
+		t := s[2:]
+		i := strings.IndexByte(t, '/')
+		if i < 0 {
+			return path.AbsPath("//" + t + "/")
+		}
+		u := t[i+1:]
+		j := strings.IndexByte(u, '/')
+		share := u
+		if j >= 0 {
+			share = u[:j]
+		}
+		return path.AbsPath("//" + t[:i] + "/" + share)
+	}
+	if len(s) >= 2 && s[1] == ':' {
+		return path.AbsPath(strings.ToUpper(s[:2]) + "/")
+	}
+	return path.AbsPath(strings.ToUpper(s))
 }
