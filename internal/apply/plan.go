@@ -220,6 +220,17 @@ func (e *Engine) planEntry(ctx context.Context, entry manifest.Entry, resolved *
 	}
 
 	src := e.Repo.Join(entry.Source)
+	if strategy == StrategyHardlink {
+		same, err := e.sameVolume(ctx, src, entry.Target)
+		if err != nil || !same {
+			if err != nil {
+				ep.Notes = append(ep.Notes, fmt.Sprintf("cannot verify that %s and %s share a volume (%v); copying instead", src, entry.Target, err))
+			} else {
+				ep.Notes = append(ep.Notes, fmt.Sprintf("hard links cannot span volumes (%s and %s are on different volumes); copying instead", src, entry.Target))
+			}
+			strategy = StrategyCopy
+		}
+	}
 	e.log().Debug("apply: plan entry",
 		"entry", entry.ID,
 		"source", src.String(),
@@ -305,6 +316,47 @@ func (e *Engine) planTree(ctx context.Context, entry manifest.Entry, src path.Ab
 	return ep, err
 }
 
+func (e *Engine) sameVolume(ctx context.Context, a, b path.AbsPath) (bool, error) {
+	ai, err := e.FS.VolumeInfo(ctx, a)
+	if err != nil {
+		return false, err
+	}
+	bi, err := e.FS.VolumeInfo(ctx, b)
+	if err != nil {
+		return false, err
+	}
+	return ai.Root == bi.Root, nil
+}
+
+func (e *Engine) dirNonEmpty(ctx context.Context, p path.AbsPath) (bool, error) {
+	entries, err := e.FS.ReadDir(ctx, p)
+	if err != nil {
+		return false, err
+	}
+	return len(entries) > 0, nil
+}
+
+// skipBlockedDir records an actionable skip instead of letting the engine run
+// a syscall that fails with a raw "directory not empty" and no hint.
+func (e *Engine) skipBlockedDir(ctx context.Context, entry manifest.Entry, target path.AbsPath, actual fs.FileInfo, ep *EntryPlan) (bool, error) {
+	if actual.Kind != fs.KindDir {
+		return false, nil
+	}
+	nonEmpty, err := e.dirNonEmpty(ctx, target)
+	if err != nil {
+		return false, err
+	}
+	if !nonEmpty {
+		return false, nil
+	}
+	ep.Skip = true
+	ep.SkipReason = fmt.Sprintf("%s is a non-empty directory; move it aside or set link = \"copy\" for this entry, then run apply again", target)
+	ep.Notes = append(ep.Notes, fmt.Sprintf(
+		"move the directory aside (for example `mv %s %s.dotctl-old`) or set link = \"copy\" for this entry, then run apply again",
+		target, target))
+	return true, nil
+}
+
 // planPath plans one file or link target.
 //
 // The decision is always based on bytes on disk: the prepared source content is
@@ -334,6 +386,11 @@ func (e *Engine) planPath(ctx context.Context, entry manifest.Entry, stateKey st
 			return nil, nil
 		}
 		if present {
+			if skip, err := e.skipBlockedDir(ctx, entry, target, actual, ep); err != nil {
+				return nil, err
+			} else if skip {
+				return nil, nil
+			}
 			if prev, ok := e.stateEntry(stateKey); ok && prev.Link != "" && actual.Kind == fs.KindSymlink && !actual.Link.Equal(path.AbsPath(prev.Link)) {
 				ep.Drift = true
 				ep.DriftNote = fmt.Sprintf("%s was replaced by a third party (link target %s)", target, actual.Link)
@@ -350,7 +407,15 @@ func (e *Engine) planPath(ctx context.Context, entry manifest.Entry, stateKey st
 		if present && actual.Kind == fs.KindFile && sameContent {
 			return nil, nil
 		}
+		if same, err := e.sameVolume(ctx, linkTo, target); err == nil && !same {
+			return nil, fmt.Errorf("dotfiles.%s: hard links cannot span volumes: %s and %s are on different volumes (hint: set link = \"copy\")", entry.ID, linkTo, target)
+		}
 		if present {
+			if skip, err := e.skipBlockedDir(ctx, entry, target, actual, ep); err != nil {
+				return nil, err
+			} else if skip {
+				return nil, nil
+			}
 			mkdirs = append(mkdirs, Action{Kind: ActionRemove, EntryID: entry.ID, StateKey: stateKey, Target: target, Reason: "replacing existing entry"})
 		}
 		mkdirs = append(mkdirs, Action{Kind: ActionHardlink, EntryID: entry.ID, StateKey: stateKey, Target: target, LinkTo: linkTo})
@@ -374,6 +439,11 @@ func (e *Engine) planPath(ctx context.Context, entry manifest.Entry, stateKey st
 	}
 	if present {
 		// Directory or other object in the way.
+		if skip, err := e.skipBlockedDir(ctx, entry, target, actual, ep); err != nil {
+			return nil, err
+		} else if skip {
+			return nil, nil
+		}
 		mkdirs = append(mkdirs, Action{Kind: ActionRemove, EntryID: entry.ID, StateKey: stateKey, Target: target, Reason: "replacing " + actual.Kind.String()})
 		mkdirs = append(mkdirs, Action{Kind: ActionWrite, EntryID: entry.ID, StateKey: stateKey, Target: target, Content: content, Mode: mode, Reason: "create"})
 		return mkdirs, nil

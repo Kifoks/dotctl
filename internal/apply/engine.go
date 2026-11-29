@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/dotctl/dotctl/internal/fs"
 	"github.com/dotctl/dotctl/internal/path"
@@ -219,10 +220,7 @@ func (e *Engine) execAction(ctx context.Context, a Action) error {
 		}
 		return e.FS.Symlink(ctx, a.LinkTo, a.Target)
 	case ActionHardlink:
-		if err := e.removeIfExists(ctx, a.Target); err != nil {
-			return err
-		}
-		return e.FS.Link(ctx, a.LinkTo, a.Target)
+		return e.linkAtomic(ctx, a.LinkTo, a.Target)
 	case ActionJunction:
 		j, ok := e.FS.(fs.Junctioner)
 		if !ok {
@@ -237,6 +235,31 @@ func (e *Engine) execAction(ctx context.Context, a Action) error {
 	default:
 		return fmt.Errorf("unknown action %q", a.Kind)
 	}
+}
+
+// linkAtomic creates a hard link under a temporary name first and only then
+// swaps it into place, so a failing Link (for example EXDEV across volumes)
+// never deletes the user's existing file.
+func (e *Engine) linkAtomic(ctx context.Context, src, target path.AbsPath) error {
+	tmp := path.AbsPath(fmt.Sprintf("%s.dotctl-tmp-%d-%d", target.String(), os.Getpid(), time.Now().UnixNano()))
+	if err := e.FS.Link(ctx, src, tmp); err != nil {
+		return fmt.Errorf("create hard link %s -> %s: %w (source and target must be on the same volume; use link = \"copy\")", src, target, err)
+	}
+	if err := e.FS.Rename(ctx, tmp, target); err == nil {
+		return nil
+	}
+	// The rename can fail when something already occupies the target (for
+	// example a directory); remove it and retry, keeping the tmp link as the
+	// fallback copy as long as possible.
+	if err := e.removeIfExists(ctx, target); err != nil {
+		_ = e.FS.Remove(ctx, tmp)
+		return err
+	}
+	if err := e.FS.Rename(ctx, tmp, target); err != nil {
+		_ = e.FS.Remove(ctx, tmp)
+		return err
+	}
+	return nil
 }
 
 func (e *Engine) removeIfExists(ctx context.Context, target path.AbsPath) error {
