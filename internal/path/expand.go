@@ -61,7 +61,7 @@ func Expand(ex ExtPath, env Env) (AbsPath, error) {
 		return "", fmt.Errorf("path: unsupported home expansion in %q (use ~/…)", raw)
 	}
 
-	expanded, err := expandVars(raw, env.Lookup)
+	expanded, err := expandVars(raw, expandLookup(env))
 	if err != nil {
 		return "", err
 	}
@@ -79,6 +79,36 @@ func Expand(ex ExtPath, env Env) (AbsPath, error) {
 		return "", fmt.Errorf("%w: %q (use an absolute path, ~/…, or ${VAR})", ErrNotAbsolute, expanded)
 	}
 	return AbsPath(cleanAbs(expanded)), nil
+}
+
+// expandLookup wraps lookup with cross-platform aliases, so a manifest written
+// on one OS still resolves on the other. Windows and POSIX name the home
+// directory differently (USERPROFILE vs HOME), and APPDATA names the same
+// pre-user configuration root that POSIX calls ~/.config.
+func expandLookup(env Env) func(string) (string, bool) {
+	lookup := env.Lookup
+	if lookup == nil {
+		lookup = func(string) (string, bool) { return "", false }
+	}
+	home := strings.TrimSpace(env.Home)
+	return func(name string) (string, bool) {
+		if v, ok := lookup(name); ok && v != "" {
+			return v, true
+		}
+		if home == "" {
+			return "", false
+		}
+		switch name {
+		case "HOME", "USERPROFILE":
+			return home, true
+		case "APPDATA":
+			if runtime.GOOS == "windows" {
+				return home + "/AppData/Roaming", true
+			}
+			return home + "/.config", true
+		}
+		return "", false
+	}
 }
 
 // expandVars replaces ${NAME} everywhere and %NAME% on Windows. Unknown

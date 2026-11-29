@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -27,13 +28,15 @@ func newScanCmd(cfg *Config) *cobra.Command {
 	cmd.Flags().BoolVar(&write, "write", false, "write the merged manifest (backs up the old one)")
 	cmd.Flags().BoolVar(&review, "review", false, "print a diff instead of the full manifest")
 	cmd.Flags().BoolVar(&includePrivate, "include-private-keys", false, "propose SSH private keys (encrypted)")
-	cmd.Flags().BoolVar(&adopt, "adopt", false, "copy discovered files into the repo and replace them with links (requires --write)")
+	cmd.Flags().BoolVar(&adopt, "adopt", false, "copy discovered files into the repo and replace them with links (implies --write)")
 	return cmd
 }
 
 func runScan(ctx context.Context, cfg *Config, write, review, includePrivate, adopt bool) error {
-	if adopt && !write {
-		return exitErr(2, "scan: --adopt requires --write")
+	if adopt {
+		// Adopting without publishing the manifest would copy files that
+		// nothing references, so --adopt implies --write.
+		write = true
 	}
 	home, err := cfg.homeDir(ctx)
 	if err != nil {
@@ -116,6 +119,25 @@ func runScan(ctx context.Context, cfg *Config, write, review, includePrivate, ad
 		}
 		if err := cfg.fsys.WriteFile(ctx, mPath, data, fs.WriteOptions{Mode: 0o644, Overwrite: true}); err != nil {
 			return exitErr(1, "write manifest: %v", err)
+		}
+	}
+
+	// A manifest written without adoption references repository sources that do
+	// not exist yet. Say so now instead of letting `apply` fail later.
+	if write && !adopt {
+		for _, d := range merged.Dotfiles {
+			if d.Kind == manifest.KindTree || d.Encrypted || d.Templated {
+				continue
+			}
+			src := path.RelPath(strings.ReplaceAll(d.Source, `\`, "/"))
+			if !src.Valid() {
+				continue
+			}
+			ok, err := fs.Exists(ctx, cfg.fsys, cfg.repo.Join(src))
+			if err != nil || ok {
+				continue
+			}
+			cfg.warn("source %s is missing in the repo; rerun with --adopt to copy it in", d.Source)
 		}
 	}
 

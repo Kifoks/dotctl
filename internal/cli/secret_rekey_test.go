@@ -30,19 +30,20 @@ func rekeyEngine(t *testing.T, key crypto.Key) crypto.Engine {
 // dotfile, then returns the temp environment.
 func setupRekeyEnv(t *testing.T, key crypto.Key) *addTestEnv {
 	t.Helper()
+	prefix := homePrefix()
 	body := fmt.Sprintf(`schema = 1
 
 [secrets]
-identity_file = "${HOME}/.config/dotctl/age.key"
+identity_file = "%s/.config/dotctl/age.key"
 recipients = [%q]
 vault = "secrets/vault.age"
 
 [[dotfiles]]
 id = "npmrc"
 source = "secrets/npmrc.age"
-target = "${HOME}/.npmrc"
+target = "%s/.npmrc"
 encrypted = true
-`, key.Recipient)
+`, prefix, key.Recipient, prefix)
 	env := newAddTestEnv(t, body)
 
 	identity := env.home.Join(".config/dotctl/age.key")
@@ -79,7 +80,7 @@ func TestSecretRekeyWithRecipient(t *testing.T) {
 	if m.Secrets.Passphrase {
 		t.Error("passphrase mode should be disabled")
 	}
-	if m.Secrets.IdentityFile != "${HOME}/.config/dotctl/age.key" {
+	if m.Secrets.IdentityFile != homePrefix()+"/.config/dotctl/age.key" {
 		t.Errorf("identity_file changed unexpectedly: %q", m.Secrets.IdentityFile)
 	}
 
@@ -116,7 +117,7 @@ func TestSecretRekeyGenerate(t *testing.T) {
 	}
 
 	m := env.readManifest(t)
-	if m.Secrets.IdentityFile != "${HOME}/.config/dotctl/new-age.key" {
+	if m.Secrets.IdentityFile != homePrefix()+"/.config/dotctl/new-age.key" {
 		t.Errorf("identity_file = %q", m.Secrets.IdentityFile)
 	}
 	keyData := env.read(t, identity)

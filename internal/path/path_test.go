@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/dotctl/dotctl/internal/path"
@@ -74,6 +75,50 @@ func TestExpandErrors(t *testing.T) {
 	}
 	if _, err := path.Expand("relative/path", env); !errors.Is(err, path.ErrNotAbsolute) {
 		t.Errorf("expected ErrNotAbsolute, got %v", err)
+	}
+}
+
+func TestExpandOSPlaceholders(t *testing.T) {
+	homeRaw := "/home/me"
+	if runtime.GOOS == "windows" {
+		homeRaw = `C:\Users\me`
+	}
+	home := path.AbsPath(strings.ReplaceAll(homeRaw, `\`, "/"))
+	appData := home.Join(".config")
+	if runtime.GOOS == "windows" {
+		appData = home.Join("AppData/Roaming")
+	}
+
+	// The lookup below is empty on purpose: a manifest written on the other OS
+	// must still resolve through the platform aliases.
+	env := path.Env{Home: homeRaw, Lookup: lookupEnv(map[string]string{})}
+	tests := []struct {
+		in   path.ExtPath
+		want path.AbsPath
+	}{
+		{"${HOME}/dotfiles", home.Join("dotfiles")},
+		{"${USERPROFILE}/dotfiles", home.Join("dotfiles")},
+		{"${APPDATA}/dotctl/age.key", appData.Join("dotctl/age.key")},
+	}
+	for _, tc := range tests {
+		got, err := path.Expand(tc.in, env)
+		if err != nil {
+			t.Fatalf("Expand(%q): %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Errorf("Expand(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// A real value always wins over the alias.
+	other := home.Join("other")
+	env.Lookup = lookupEnv(map[string]string{"HOME": other.String()})
+	got, err := path.Expand("${HOME}/dotfiles", env)
+	if err != nil {
+		t.Fatalf("Expand with real HOME: %v", err)
+	}
+	if want := other.Join("dotfiles"); got != want {
+		t.Errorf("Expand(${HOME}) = %q, want %q", got, want)
 	}
 }
 

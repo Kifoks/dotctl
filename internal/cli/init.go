@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -52,10 +53,23 @@ func newInitCmd(cfg *Config) *cobra.Command {
 			}
 
 			mPath := repo.Join(manifest.FileName)
-			if ok, err := fs.Exists(ctx, cfg.fsys, mPath); err != nil {
+			exists, err := fs.Exists(ctx, cfg.fsys, mPath)
+			if err != nil {
 				return err
-			} else if ok && !cfg.Force {
-				return exitErr(2, "%s already exists (use --force to overwrite)", mPath)
+			}
+			if exists {
+				if !cfg.Force {
+					return exitErr(2, "%s already exists (use --force to overwrite)", mPath)
+				}
+				// --force replaces the manifest. Keep the previous one so entries
+				// that were already adopted are not lost.
+				if old, readErr := cfg.fsys.ReadFile(ctx, mPath); readErr == nil {
+					bakPath := mPath.Dir().Join(manifest.FileName + ".bak")
+					if werr := cfg.fsys.WriteFile(ctx, bakPath, old, fs.WriteOptions{Mode: 0o644, Overwrite: true}); werr != nil {
+						return exitErr(1, "back up existing manifest: %v", werr)
+					}
+					cfg.warn("%s existed; replaced it and saved the old one to %s", mPath, bakPath)
+				}
 			}
 
 			m := &manifest.Manifest{
@@ -168,22 +182,48 @@ func cryptoErr(format string, args ...any) error {
 
 // portablePath renders a target path with the shortest matching environment
 // variable prefix, so the manifest stays machine-independent.
+//
+// Only variables that exist on the host OS may be emitted: a placeholder that
+// is not set here would make the manifest unusable on the next run. Windows
+// therefore writes ${APPDATA} or ${USERPROFILE}, and POSIX writes ${HOME}.
 func portablePath(target, home path.AbsPath) string {
-	type candidate struct {
-		env  string
-		base path.AbsPath
-	}
-	candidates := []candidate{{"HOME", home}, {"USERPROFILE", home}}
-	for _, env := range []string{"APPDATA", "LOCALAPPDATA"} {
-		v, ok := os.LookupEnv(env)
+	env := path.Env{Home: home.Native(), Lookup: os.LookupEnv}
+	candidates := make([]portableCandidate, 0, 4)
+	for _, name := range portablePathVars(runtime.GOOS) {
+		v, ok := os.LookupEnv(name)
 		if !ok || v == "" {
 			continue
 		}
-		abs, err := path.Expand(path.ExtPath(v), path.Env{Home: home.Native(), Lookup: os.LookupEnv})
-		if err == nil {
-			candidates = append(candidates, candidate{env, abs})
+		abs, err := path.Expand(path.ExtPath(v), env)
+		if err != nil {
+			continue
 		}
+		candidates = append(candidates, portableCandidate{env: name, base: abs})
 	}
+	return renderPortablePath(target, candidates)
+}
+
+// portableCandidate is an environment variable that can stand in for a path
+// prefix.
+type portableCandidate struct {
+	env  string
+	base path.AbsPath
+}
+
+// portablePathVars lists placeholders to try for goos, most specific first.
+// Windows prefers the app-data root that holds dotctl's own files, then the
+// user profile (which contains LOCALAPPDATA on a real machine); POSIX has the
+// single home variable.
+func portablePathVars(goos string) []string {
+	if goos == "windows" {
+		return []string{"APPDATA", "USERPROFILE", "LOCALAPPDATA", "HOME"}
+	}
+	return []string{"HOME"}
+}
+
+// renderPortablePath returns the first candidate whose base contains target,
+// or the absolute path when no candidate matches.
+func renderPortablePath(target path.AbsPath, candidates []portableCandidate) string {
 	for _, c := range candidates {
 		rel, err := target.RelTo(c.base)
 		if err != nil || !rel.Valid() {

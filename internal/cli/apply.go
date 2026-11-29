@@ -20,6 +20,7 @@ type applyFlags struct {
 	keep         bool
 	only         []string
 	diffOnly     bool
+	adoptMissing bool
 }
 
 func newApplyCmd(cfg *Config) *cobra.Command {
@@ -35,6 +36,8 @@ func newApplyCmd(cfg *Config) *cobra.Command {
 	cmd.Flags().BoolVar(&f.skipPackages, "skip-packages", false, "do not query or install packages")
 	cmd.Flags().BoolVar(&f.keep, "keep", false, "keep local changes instead of aborting on drift")
 	cmd.Flags().StringSliceVar(&f.only, "only", nil, "only plan these entry ids")
+	cmd.Flags().BoolVar(&f.adoptMissing, "adopt-missing", false,
+		"copy a missing repository source from its system target before planning")
 	return cmd
 }
 
@@ -52,6 +55,11 @@ func newDiffCmd(cfg *Config) *cobra.Command {
 	return cmd
 }
 
+// emptyManifestHint explains why apply did nothing when no entry resolved.
+// A manifest created by `init` has no [[dotfiles]]; without entries there is
+// nothing to hash or compare.
+const emptyManifestHint = "manifest defines no dotfiles, so there was nothing to compare; run `dotctl scan --write --adopt` or add entries with `dotctl add <file>`"
+
 func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 	dry := cfg.DryRun || f.diffOnly
 	r, err := cfg.resolveManifest(ctx)
@@ -62,6 +70,30 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 	eng, _, err := cfg.engine(ctx, r, needSecrets)
 	if err != nil {
 		return err
+	}
+
+	// Import repository sources named by the manifest but absent from the
+	// repo. This only copies system -> repo; the normal plan still decides
+	// what to change on the system.
+	var adopted []apply.AdoptedSource
+	if f.adoptMissing {
+		var warns []string
+		adopted, warns, err = eng.AdoptMissing(ctx, r, f.only)
+		if err != nil {
+			return exitErr(1, "%v", err)
+		}
+		for _, w := range warns {
+			cfg.warn("%s", w)
+		}
+		if !cfg.JSON {
+			for _, a := range adopted {
+				if dry {
+					cfg.infof("would adopt %s <- %s", a.Source, a.Target)
+				} else {
+					cfg.infof("adopted %s <- %s", a.Source, a.Target)
+				}
+			}
+		}
 	}
 
 	dir, err := cfg.stateDir(ctx)
@@ -104,14 +136,19 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 
 	if dry {
 		if cfg.JSON {
-			if err := cfg.printJSON(map[string]any{
+			payload := map[string]any{
 				"profile":   r.Profile,
 				"dry_run":   true,
 				"entries":   len(plan.Entries),
 				"changed":   plan.Changed(),
 				"conflicts": plan.Conflicts,
+				"adopted":   adoptedJSON(adopted),
 				"files":     diffJSON(diffs),
-			}); err != nil {
+			}
+			if len(plan.Entries) == 0 {
+				payload["warning"] = emptyManifestHint
+			}
+			if err := cfg.printJSON(payload); err != nil {
 				return err
 			}
 		} else {
@@ -119,11 +156,15 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 				cfg.printf("%s", cfg.renderPlanNotes(plan))
 				cfg.printf("%s", cfg.renderDiff(diffs))
 			}
-			summary := fmt.Sprintf("%d of %d entries need changes.", plan.Changed(), len(plan.Entries))
-			if plan.Changed() == 0 {
-				cfg.successf("%s", summary)
+			if len(plan.Entries) == 0 {
+				cfg.warn("%s", emptyManifestHint)
 			} else {
-				cfg.infof("%s", summary)
+				summary := fmt.Sprintf("%d of %d entries need changes.", plan.Changed(), len(plan.Entries))
+				if plan.Changed() == 0 {
+					cfg.successf("%s", summary)
+				} else {
+					cfg.infof("%s", summary)
+				}
 			}
 		}
 		if len(plan.Conflicts) > 0 {
@@ -136,9 +177,12 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 		return nil
 	}
 
-	if plan.Changed() == 0 {
+	switch {
+	case len(plan.Entries) == 0:
+		cfg.warn("%s", emptyManifestHint)
+	case plan.Changed() == 0:
 		cfg.successf("Already up to date.")
-	} else {
+	default:
 		if !cfg.Quiet {
 			cfg.printf("%s", cfg.renderPlanNotes(plan))
 			cfg.printf("%s", cfg.renderDiff(diffs))
@@ -184,6 +228,19 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 		return &ExitError{Code: code, Err: fmt.Errorf("apply finished with problems (see above)")}
 	}
 	return nil
+}
+
+// adoptedJSON renders sources imported from the system for --json.
+func adoptedJSON(items []apply.AdoptedSource) []map[string]any {
+	out := make([]map[string]any, 0, len(items))
+	for _, a := range items {
+		out = append(out, map[string]any{
+			"entry_id": a.EntryID,
+			"source":   a.Source.String(),
+			"target":   a.Target.String(),
+		})
+	}
+	return out
 }
 
 func secretsRequired(r *manifest.Resolved) bool {

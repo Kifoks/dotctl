@@ -180,6 +180,17 @@ dotctl add ~/.npmrc --encrypt    # store it as age ciphertext
 > `scan --adopt` handles regular discovered files. Encrypted, templated, and
 > directory-tree entries are reported and left for `dotctl add` or manual setup.
 
+If a manifest names a repository source that does not exist yet, `dotctl apply`
+stops with `Source file missing in repo` instead of reporting "already up to
+date". Copy the system file into the repo with:
+
+```sh
+dotctl apply --adopt-missing
+```
+
+That only copies regular files from the system into the repository; encrypted,
+templated, and tree sources must be restored or re-added.
+
 ### 5. Preview the result
 
 ```sh
@@ -280,10 +291,11 @@ Only Linux and Windows paths are understood. That is on purpose.
 | `dotctl scan` | Finds configs and package managers | yes, reads only |
 | `dotctl scan --review` | Shows the manifest diff | yes |
 | `dotctl scan --write` | Writes the manifest (backs up the old one) | yes |
-| `dotctl scan --write --adopt` | Also copies files into the repo and links them back | backs up originals first |
+| `dotctl scan --write --adopt` | Also copies files into the repo and links them back (`--adopt` implies `--write`) | backs up originals first |
 | `dotctl apply --dry-run` | Shows what would change | yes, writes nothing |
 | `dotctl diff` | Same as `apply --dry-run` | yes |
 | `dotctl apply` | Changes the computer to match the list | use preview first |
+| `dotctl apply --adopt-missing` | Copies a missing repo source from its system file, then applies | writes the repo |
 | `dotctl apply --check` | Exits 1 when changes are pending (for scripts) | yes |
 | `dotctl status` | Says what is out of date | yes |
 | `dotctl doctor` | Checks the machine: paths, links, package managers, keys | yes |
@@ -445,8 +457,23 @@ Override the state folder with `--state-dir` or `manifest.toml`'s `[paths]`.
 **Windows SmartScreen says "Unknown publisher" / "Windows protected your PC".**
 Because this is a free, open-source project, the executable is not signed with a paid commercial certificate. When you download `dotctl.exe`, click **"More info"** and then **"Run anyway"**. You can also verify the file's SHA-256 checksum against the one provided in the release notes.
 
+**"0 of 0 entries need changes" and nothing happens.**
+The manifest lists no `[[dotfiles]]` entries, so `apply` had nothing to compare.
+This happens after `init` creates a bare skeleton, or after `init --force`
+replaces a scanned manifest (the old file is kept as `manifest.toml.bak`). Run
+`dotctl scan --write --adopt` to discover and adopt files, or `dotctl add <file>`
+one at a time.
+
 **"Already up to date" but I want to redo it.**
 Delete the target file and run apply again, or run `dotctl backup restore <id>`.
+
+**"Already up to date" even though a target file differs.**
+Run `dotctl apply --dry-run -vv`. Every plan entry logs the absolute source and
+target paths plus both SHA-256 hashes (`apply: compare source and target`), so
+you can see what was compared. Plan always hashes the real files on disk; the
+state file is only used to report drift. If an entry does not appear at all,
+check that the profile selected it (`enabled`, `profiles`, dotfile include
+globs) and that the target expands to the path you edited.
 
 **Windows says it cannot make a symlink.**
 Turn on Developer Mode, or use `link_strategy = "copy"` (the default). `doctor`

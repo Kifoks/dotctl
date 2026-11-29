@@ -47,6 +47,42 @@ type Action struct {
 	Reason  string
 }
 
+// ErrSourceMissing reports a manifest entry whose repository source does not
+// exist yet. It is a plain file that can be imported from the system with
+// `dotctl apply --adopt-missing`, or an encrypted/templated source that has to
+// be restored or re-added.
+var ErrSourceMissing = errors.New("source file missing in repo")
+
+// SourceMissingError names the entry, source, and target of a missing source.
+type SourceMissingError struct {
+	EntryID   string
+	Source    path.RelPath
+	Target    path.AbsPath
+	Encrypted bool
+	Templated bool
+	Tree      bool
+}
+
+func (e *SourceMissingError) Error() string {
+	hint := "restore it from version control or re-add it with `dotctl add`"
+	if !e.Encrypted && !e.Templated && !e.Tree {
+		hint = fmt.Sprintf("run `dotctl apply --adopt-missing` to copy %s into it", e.Target)
+	}
+	return fmt.Sprintf("dotfiles.%s: Source file missing in repo: %s (target %s; %s)",
+		e.EntryID, e.Source, e.Target, hint)
+}
+
+// Unwrap makes errors.Is(err, ErrSourceMissing) work.
+func (e *SourceMissingError) Unwrap() error { return ErrSourceMissing }
+
+func (e *Engine) sourceMissing(entry manifest.Entry) error {
+	return &SourceMissingError{
+		EntryID: entry.ID, Source: entry.Source, Target: entry.Target,
+		Encrypted: entry.Encrypted, Templated: entry.Templated,
+		Tree: entry.Kind == manifest.KindTree,
+	}
+}
+
 // EntryPlan is the plan for one manifest entry.
 type EntryPlan struct {
 	Entry      manifest.Entry
@@ -128,6 +164,12 @@ func (e *Engine) log() *slog.Logger {
 
 // Plan computes the actions needed to converge the entries.
 func (e *Engine) Plan(ctx context.Context, resolved *manifest.Resolved, opts Options) (*Plan, error) {
+	e.log().Debug("apply: plan",
+		"repo", e.Repo.String(),
+		"home", e.Home.String(),
+		"os", e.OS,
+		"entries", len(resolved.Entries),
+	)
 	plan := &Plan{Force: opts.Force}
 	for _, entry := range resolved.Entries {
 		if len(opts.OnlyIDs) > 0 && !containsID(opts.OnlyIDs, entry.ID) {
@@ -174,6 +216,13 @@ func (e *Engine) planEntry(ctx context.Context, entry manifest.Entry, resolved *
 	}
 
 	src := e.Repo.Join(entry.Source)
+	e.log().Debug("apply: plan entry",
+		"entry", entry.ID,
+		"source", src.String(),
+		"target", entry.Target.String(),
+		"kind", entry.Kind,
+		"strategy", string(strategy),
+	)
 	if entry.Kind == manifest.KindTree {
 		return e.planTree(ctx, entry, src, strategy, opts, ep)
 	}
@@ -196,6 +245,9 @@ func (e *Engine) planTree(ctx context.Context, entry manifest.Entry, src path.Ab
 	}
 	info, err := e.FS.Lstat(ctx, src)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ep, e.sourceMissing(entry)
+		}
 		return ep, fmt.Errorf("dotfiles.%s: source %s: %w", entry.ID, src, err)
 	}
 	if info.Kind != fs.KindDir {
@@ -250,6 +302,10 @@ func (e *Engine) planTree(ctx context.Context, entry manifest.Entry, src path.Ab
 }
 
 // planPath plans one file or link target.
+//
+// The decision is always based on bytes on disk: the prepared source content is
+// hashed and compared with the real target file. The state store is consulted
+// only to describe drift, never to decide whether an update is needed.
 func (e *Engine) planPath(ctx context.Context, entry manifest.Entry, stateKey string, target, linkTo path.AbsPath, content []byte, mode os.FileMode, strategy Strategy, opts Options, ep *EntryPlan) ([]Action, error) {
 	actual, statErr := e.FS.Lstat(ctx, target)
 	present := statErr == nil
@@ -261,8 +317,11 @@ func (e *Engine) planPath(ctx context.Context, entry manifest.Entry, stateKey st
 	var mkdirs []Action
 	if !present {
 		mkdirs = e.mkdirActions(ctx, target.Dir(), entry.ID, stateKey)
-	} else if actual.Kind == fs.KindSymlink {
-		// Replacing a link: back it up, then remove.
+	}
+
+	targetHash, sameContent, err := e.hashPair(ctx, entry, linkTo, target, content)
+	if err != nil {
+		return nil, err
 	}
 
 	switch strategy {
@@ -284,11 +343,8 @@ func (e *Engine) planPath(ctx context.Context, entry manifest.Entry, stateKey st
 		mkdirs = append(mkdirs, Action{Kind: kind, EntryID: entry.ID, StateKey: stateKey, Target: target, LinkTo: linkTo})
 		return mkdirs, nil
 	case StrategyHardlink:
-		if present && actual.Kind == fs.KindFile && actual.Size == int64(len(content)) {
-			actualHash, _, err := FileHash(ctx, e.FS, target)
-			if err == nil && actualHash == Hash(content) {
-				return nil, nil
-			}
+		if present && actual.Kind == fs.KindFile && sameContent {
+			return nil, nil
 		}
 		if present {
 			mkdirs = append(mkdirs, Action{Kind: ActionRemove, EntryID: entry.ID, StateKey: stateKey, Target: target, Reason: "replacing existing entry"})
@@ -299,18 +355,13 @@ func (e *Engine) planPath(ctx context.Context, entry manifest.Entry, stateKey st
 
 	// Copy.
 	if present && actual.Kind == fs.KindFile {
-		old, _, err := fs.ReadFileIfExists(ctx, e.FS, target)
-		if err != nil {
-			return nil, err
-		}
-		desiredHash := Hash(content)
-		if Hash(old) == desiredHash {
+		if sameContent {
 			if !modeEqual(uint32(actual.Mode.Perm()), uint32(mode.Perm())) {
 				return []Action{{Kind: ActionChmod, EntryID: entry.ID, StateKey: stateKey, Target: target, Mode: mode, OldMode: actual.Mode, Reason: "mode"}}, nil
 			}
 			return nil, nil
 		}
-		if prev, ok := e.stateEntry(stateKey); ok && prev.SHA256 != "" && Hash(old) != prev.SHA256 {
+		if prev, ok := e.stateEntry(stateKey); ok && prev.SHA256 != "" && targetHash != prev.SHA256 {
 			ep.Drift = true
 			ep.DriftNote = fmt.Sprintf("%s was modified by a third party since dotctl wrote it", target)
 		}
@@ -325,6 +376,43 @@ func (e *Engine) planPath(ctx context.Context, entry manifest.Entry, stateKey st
 	}
 	mkdirs = append(mkdirs, Action{Kind: ActionWrite, EntryID: entry.ID, StateKey: stateKey, Target: target, Content: content, Mode: mode, Reason: "create"})
 	return mkdirs, nil
+}
+
+// hashPair reads the prepared source bytes and the real target file, hashes
+// both with SHA-256, and reports whether they are identical. It logs the
+// absolute paths and both hashes at debug level. A stale state cache cannot
+// influence the result because state is not an input here.
+func (e *Engine) hashPair(ctx context.Context, entry manifest.Entry, source, target path.AbsPath, content []byte) (targetHash string, equal bool, err error) {
+	sourceHash := Hash(content)
+	info, statErr := e.FS.Lstat(ctx, target)
+	switch {
+	case statErr == nil && (info.Kind == fs.KindFile || info.Kind == fs.KindSymlink):
+		data, readErr := e.FS.ReadFile(ctx, target)
+		if readErr != nil {
+			if errors.Is(readErr, os.ErrNotExist) {
+				targetHash = "<dangling>"
+				break
+			}
+			return "", false, readErr
+		}
+		targetHash = Hash(data)
+	case statErr == nil && info.Kind == fs.KindDir:
+		targetHash = "<directory>"
+	case statErr != nil && errors.Is(statErr, os.ErrNotExist):
+		targetHash = "<missing>"
+	case statErr != nil:
+		return "", false, statErr
+	}
+	equal = targetHash == sourceHash
+	e.log().Debug("apply: compare source and target",
+		"entry", entry.ID,
+		"source", source.String(),
+		"target", target.String(),
+		"source_sha256", sourceHash,
+		"target_sha256", targetHash,
+		"equal", equal,
+	)
+	return targetHash, equal, nil
 }
 
 // mkdirActions returns mkdir actions for missing parent directories, leaf last.
@@ -364,6 +452,9 @@ func (e *Engine) renderEntry(ctx context.Context, entry manifest.Entry, resolved
 	src := e.Repo.Join(entry.Source)
 	data, err := e.FS.ReadFile(ctx, src)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, e.sourceMissing(entry)
+		}
 		return nil, fmt.Errorf("dotfiles.%s: read source %s: %w", entry.ID, src, err)
 	}
 	if entry.Encrypted {

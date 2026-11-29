@@ -2,6 +2,7 @@ package apply_test
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"testing"
 
@@ -294,6 +295,107 @@ func TestDiffDoesNotDependOnState(t *testing.T) {
 	}
 	if !contains(text, "-a") || !contains(text, "+b") {
 		t.Errorf("diff missing changed lines:\n%s", text)
+	}
+}
+
+func TestPlanMissingSourceFailsExplicitly(t *testing.T) {
+	ctx := context.Background()
+	m := memfs.New()
+	repo := path.AbsPath("/repo")
+	target := path.AbsPath("/home/user/.gitconfig")
+	if err := m.SeedFile(target, "name = x\n", 0o644); err != nil {
+		t.Fatal(err)
+	}
+	entry := manifest.Entry{
+		ID: "gitconfig", Source: "git/gitconfig", Target: target,
+		Kind: manifest.KindFile, Mode: 0o644, Link: manifest.LinkCopy,
+	}
+	eng := newEngine(m, repo)
+
+	_, err := eng.Plan(ctx, resolvedWith(entry), apply.Options{})
+	if err == nil {
+		t.Fatal("plan succeeded with a missing source")
+	}
+	if !errors.Is(err, apply.ErrSourceMissing) {
+		t.Errorf("error %v does not wrap ErrSourceMissing", err)
+	}
+	if !contains(err.Error(), "Source file missing in repo") {
+		t.Errorf("error %q does not name the problem", err)
+	}
+	if !contains(err.Error(), "--adopt-missing") {
+		t.Errorf("error %q should suggest --adopt-missing", err)
+	}
+}
+
+func TestAdoptMissingCopiesTargetIntoRepo(t *testing.T) {
+	ctx := context.Background()
+	m := memfs.New()
+	repo := path.AbsPath("/repo")
+	target := path.AbsPath("/home/user/.gitconfig")
+	if err := m.SeedFile(target, "name = x\n", 0o644); err != nil {
+		t.Fatal(err)
+	}
+	entry := manifest.Entry{
+		ID: "gitconfig", Source: "git/gitconfig", Target: target,
+		Kind: manifest.KindFile, Mode: 0o644, Link: manifest.LinkCopy,
+		Newline: "preserve",
+	}
+	eng := newEngine(m, repo)
+	r := resolvedWith(entry)
+
+	adopted, warnings, err := eng.AdoptMissing(ctx, r, nil)
+	if err != nil {
+		t.Fatalf("adopt missing: %v", err)
+	}
+	if len(warnings) != 0 {
+		t.Errorf("warnings = %v", warnings)
+	}
+	if len(adopted) != 1 || adopted[0].EntryID != "gitconfig" {
+		t.Fatalf("adopted = %+v", adopted)
+	}
+	got, err := m.ReadFile(ctx, repo.Join("git/gitconfig"))
+	if err != nil || string(got) != "name = x\n" {
+		t.Fatalf("repo source = %q, %v", got, err)
+	}
+
+	// With the source present, planning succeeds and needs no action.
+	plan, err := eng.Plan(ctx, r, apply.Options{})
+	if err != nil {
+		t.Fatalf("plan after adopt: %v", err)
+	}
+	if plan.Changed() != 0 {
+		t.Errorf("plan after adopt changed %d entries", plan.Changed())
+	}
+}
+
+func TestAdoptMissingSkipsEncryptedAndTemplated(t *testing.T) {
+	ctx := context.Background()
+	m := memfs.New()
+	repo := path.AbsPath("/repo")
+	target := path.AbsPath("/home/user/.npmrc")
+	if err := m.SeedFile(target, "token = x\n", 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng := newEngine(m, repo)
+	r := resolvedWith(
+		manifest.Entry{ID: "enc", Source: "secrets/enc.age", Target: target,
+			Kind: manifest.KindFile, Encrypted: true, Link: manifest.LinkCopy},
+		manifest.Entry{ID: "tmpl", Source: "templates/tmpl", Target: target,
+			Kind: manifest.KindFile, Templated: true, Link: manifest.LinkCopy},
+	)
+
+	adopted, warnings, err := eng.AdoptMissing(ctx, r, nil)
+	if err != nil {
+		t.Fatalf("adopt missing: %v", err)
+	}
+	if len(adopted) != 0 {
+		t.Errorf("adopted %+v, want none", adopted)
+	}
+	if len(warnings) != 2 {
+		t.Errorf("warnings = %v, want two", warnings)
+	}
+	if _, err := eng.Plan(ctx, r, apply.Options{}); !errors.Is(err, apply.ErrSourceMissing) {
+		t.Errorf("plan error = %v, want ErrSourceMissing", err)
 	}
 }
 

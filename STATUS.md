@@ -16,6 +16,8 @@ binary on Windows 11 (amd64).
 | `internal/platform` Linux + Windows + unsupported stub | done |
 | Manifest load/validate/encode (schema 1, strict fields) | done, tested |
 | `init`, `manifest fmt`, `manifest validate`, `version`, `completion` | done |
+| `init --force` keeps the replaced manifest as `manifest.toml.bak` | done, tested |
+| `init` identity path: OS-native placeholder for `age.key` (`${APPDATA}` on Windows, `${HOME}` on Linux), cross-OS expansion aliases | done, tested |
 | State store (`state.json`, flock, atomic write) | done |
 | Time-based `--dry-run` wrapping of every mutation | done, tested |
 
@@ -27,7 +29,7 @@ binary on Windows 11 (amd64).
 | Ignore globs, dedup, stable source mapping | done |
 | Manifest merge (never deletes, never rewrites user choices) | done, tested |
 | `scan` / `--write` / `--review` / `--json` | done, verified |
-| `scan --write --adopt` (copy into repo, backup originals, link/replace) | done, tested |
+| `scan --write --adopt` (copy into repo, backup originals, link/replace; `--adopt` implies `--write`) | done, tested |
 | age engine (armor, X25519, scrypt passphrase) | done, tested |
 | Vault (encrypted TOML), `secret keygen/add/list/encrypt/decrypt` | done, verified |
 | `secret rekey` (vault + all `.age` files, atomic temp+rename) | done, tested |
@@ -38,7 +40,9 @@ binary on Windows 11 (amd64).
 
 | Item | State |
 | --- | --- |
-| Planner + unified diff (line LCS, binary detection) | done, tested |
+| Planner + unified diff (line LCS, binary detection); plan hashes real source/target bytes, state is used only for drift | done, tested |
+| Missing repo source: explicit `Source file missing in repo` error, `apply --adopt-missing` imports system file | done, tested |
+| Empty manifest (no `[[dotfiles]]`): `apply` warns with the next step instead of "0 of 0 entries need changes" | done, tested |
 | Idempotent apply (content/mode/link comparison) | done, tested, verified |
 | Backup snapshots (content-addressed blobs, restore, prune) | done, tested, verified |
 | Drift detection against `state.json` (exit 3, `--force`/`--keep`) | done, verified |
