@@ -126,6 +126,10 @@ type Options struct {
 	OnlyIDs    []string
 	DryRun     bool
 	Strict     bool
+	// OnProgress is called before each entry is applied. index is 1-based and
+	// total is the number of planned entries. Callers use it for progress
+	// output; it must not mutate the plan.
+	OnProgress func(index, total int, entryID string, target path.AbsPath)
 }
 
 // Engine plans and applies changes.

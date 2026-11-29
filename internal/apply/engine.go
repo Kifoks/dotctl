@@ -124,7 +124,10 @@ func (e *Engine) Apply(ctx context.Context, plan *Plan, opts Options) (Report, e
 		return e.Backup.SaveTarget(ctx, snapshot, target, info)
 	}
 
-	for _, ep := range plan.Entries {
+	for i, ep := range plan.Entries {
+		if opts.OnProgress != nil {
+			opts.OnProgress(i+1, len(plan.Entries), ep.Entry.ID, ep.Entry.Target)
+		}
 		if ep.Skip {
 			report.Skipped = append(report.Skipped, ep.Entry.ID+": "+ep.SkipReason)
 			continue

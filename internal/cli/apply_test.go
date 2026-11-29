@@ -126,3 +126,82 @@ link = "copy"
 		t.Errorf("adopted content = %q", got)
 	}
 }
+
+// TestFirstApplyPreviewsAndPrompts covers the safety net: with no prior state,
+// apply shows the preview and asks before writing. An empty answer means yes
+// ("[Y/n]"), "n" aborts without touching the target.
+func TestFirstApplyPreviewsAndPrompts(t *testing.T) {
+	fixture := func(t *testing.T) (home, repo, stateDir path.AbsPath) {
+		root, err := path.Expand(path.ExtPath(filepath.ToSlash(t.TempDir())), path.Env{Lookup: os.LookupEnv})
+		if err != nil {
+			t.Fatalf("temp dir: %v", err)
+		}
+		home, repo, stateDir = root.Join("home"), root.Join("repo"), root.Join("state")
+		for _, d := range []path.AbsPath{home, repo} {
+			if err := os.MkdirAll(d.Native(), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("HOME", home.Native())
+		t.Setenv("USERPROFILE", home.Native())
+		if err := os.WriteFile(repo.Join("x").Native(), []byte("first apply\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		body := `schema = 1
+
+[[dotfiles]]
+id = "x"
+source = "x"
+target = "${HOME}/.x"
+link = "copy"
+`
+		if err := os.WriteFile(repo.Join("manifest.toml").Native(), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return home, repo, stateDir
+	}
+
+	t.Run("default yes", func(t *testing.T) {
+		home, repo, stateDir := fixture(t)
+		var out, errOut bytes.Buffer
+		args := []string{"apply", "--repo", repo.Native(), "--state-dir", stateDir.Native(),
+			"--no-color", "--skip-packages"}
+		if err := runCLI(t, args, &out, &errOut, "\n"); err != nil {
+			t.Fatalf("first apply: %v\n%s", err, errOut.String())
+		}
+		if !strings.Contains(out.String(), "First apply") {
+			t.Errorf("missing first-apply notice:\n%s", out.String())
+		}
+		if _, err := os.Stat(home.Join(".x").Native()); err != nil {
+			t.Errorf("target was not written after a yes answer: %v", err)
+		}
+	})
+
+	t.Run("no aborts", func(t *testing.T) {
+		home, repo, stateDir := fixture(t)
+		var out, errOut bytes.Buffer
+		args := []string{"apply", "--repo", repo.Native(), "--state-dir", stateDir.Native(),
+			"--no-color", "--skip-packages"}
+		err := runCLI(t, args, &out, &errOut, "n\n")
+		if code := exitCode(err); code != 1 {
+			t.Fatalf("exit code = %d, want 1", code)
+		}
+		if _, statErr := os.Stat(home.Join(".x").Native()); !os.IsNotExist(statErr) {
+			t.Fatalf("target was written despite a no answer: %v", statErr)
+		}
+	})
+
+	t.Run("check never writes", func(t *testing.T) {
+		home, repo, stateDir := fixture(t)
+		var out, errOut bytes.Buffer
+		args := []string{"apply", "--check", "--repo", repo.Native(), "--state-dir", stateDir.Native(),
+			"--no-color", "--skip-packages"}
+		err := runCLI(t, args, &out, &errOut, "")
+		if code := exitCode(err); code != 1 {
+			t.Fatalf("exit code = %d, want 1", code)
+		}
+		if _, statErr := os.Stat(home.Join(".x").Native()); !os.IsNotExist(statErr) {
+			t.Fatalf("--check wrote the target: %v", statErr)
+		}
+	})
+}

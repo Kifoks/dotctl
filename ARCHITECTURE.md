@@ -69,6 +69,7 @@ is written to be implemented from, not merely read.
 | `dotctl scan [--write] [--json]` | Detect configs and package managers; emit/merge manifest. |
 | `dotctl apply [--dry-run] [--profile P] [--only files\|packages]` | Converge machine to manifest. |
 | `dotctl diff` | Alias of `apply --dry-run` with no prompt. |
+| `dotctl validate` | Parse and validate the manifest without applying; reports all problems. |
 | `dotctl status [--json]` | Drift report: managed entries out of sync, unknown files. |
 | `dotctl add <path> [--encrypt] [--template]` | Adopt an existing file into the repo. |
 | `dotctl edit <id>` | Edit source file, render preview, optional re-apply. |

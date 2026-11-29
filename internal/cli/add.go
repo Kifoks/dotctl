@@ -66,16 +66,18 @@ func runAdd(ctx context.Context, cfg *Config, raw string, opts addOptions) error
 	info, err := cfg.fsys.Stat(ctx, sourcePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return exitErr(2, "add: %s does not exist", sourcePath)
+			return hintExit(2, "check the path, or run `dotctl scan --review` to see what exists",
+				"add: %s does not exist", sourcePath)
 		}
-		return exitErr(1, "add: stat %s: %v", sourcePath, err)
+		return hint(exitErr(1, "add: stat %s: %v", sourcePath, err), "check the path and its permissions")
 	}
 	if info.Kind != fs.KindFile {
-		return exitErr(2, "add: %s is a %s; only regular files can be adopted", sourcePath, info.Kind)
+		return hintExit(2, "only regular files can be added; manage a directory in manifest.toml with kind = \"tree\"",
+			"add: %s is a %s", sourcePath, info.Kind)
 	}
 	data, err := cfg.fsys.ReadFile(ctx, sourcePath)
 	if err != nil {
-		return exitErr(1, "add: read %s: %v", sourcePath, err)
+		return hint(exitErr(1, "add: read %s: %v", sourcePath, err), "check that the file is readable by your user")
 	}
 
 	class := classifyAddSource(ctx, cfg, sourcePath, home)
@@ -117,12 +119,12 @@ func runAdd(ctx context.Context, cfg *Config, raw string, opts addOptions) error
 	}
 	if err := m.Validate(); err != nil {
 		m.Dotfiles = m.Dotfiles[:len(m.Dotfiles)-1]
-		return exitErr(2, "%v", err)
+		return hint(exitErr(2, "%v", err), "run `dotctl validate` to see every manifest problem")
 	}
 	manifestData, err := manifest.Encode(m)
 	if err != nil {
 		m.Dotfiles = m.Dotfiles[:len(m.Dotfiles)-1]
-		return exitErr(2, "%v", err)
+		return hint(exitErr(2, "%v", err), "run `dotctl validate` to see every manifest problem")
 	}
 
 	// Encrypt before anything is written, so a key or recipient problem never
@@ -153,7 +155,8 @@ func runAdd(ctx context.Context, cfg *Config, raw string, opts addOptions) error
 	if err := cfg.fsys.WriteFile(ctx, sourceAbs, payload, fs.WriteOptions{Mode: writeMode, Overwrite: false}); err != nil {
 		m.Dotfiles = m.Dotfiles[:len(m.Dotfiles)-1]
 		if errors.Is(err, os.ErrExist) {
-			return exitErr(2, "add: %s already exists; refusing to overwrite it", sourceAbs)
+			return hintExit(2, "remove the existing file or choose a different source name",
+				"add: %s already exists", sourceAbs)
 		}
 		return exitErr(1, "add: write %s: %v", sourceAbs, err)
 	}

@@ -63,7 +63,7 @@ func runScan(ctx context.Context, cfg *Config, write, review, includePrivate, ad
 
 	scanner := scan.New()
 	var res scan.Result
-	err = cfg.ui().Spinner(ctx, "Scanning system for configs and package managers...", func(ctx context.Context) error {
+	runDetectors := func(ctx context.Context) error {
 		result, scanErr := scanner.Run(ctx, scan.Env{
 			Platform: cfg.platform(),
 			FS:       cfg.fsys,
@@ -76,9 +76,21 @@ func runScan(ctx context.Context, cfg *Config, write, review, includePrivate, ad
 		result.Managers = scan.DetectManagers(ctx, cfg.registry(ctx))
 		res = result
 		return nil
-	})
+	}
+	ids := scanner.SupportedIDs(cfg.platform().OS())
+	prog := cfg.newProgress("Scanning", len(ids))
+	if prog.Enabled() {
+		scanner.Progress = func(index, total int, detector string) {
+			prog.Update(index, detector)
+		}
+		err = runDetectors(ctx)
+		prog.Finish()
+	} else {
+		err = cfg.ui().Spinner(ctx, "Scanning system for configs and package managers...", runDetectors)
+	}
 	if err != nil {
-		return exitErr(1, "scan: %v", err)
+		return hint(exitErr(1, "scan: %v", err),
+			"check the paths reported above, or pass --offline to skip package managers")
 	}
 
 	merged := scan.Merge(existing, res, cfg.platform().OS(), home)
@@ -120,7 +132,7 @@ func runScan(ctx context.Context, cfg *Config, write, review, includePrivate, ad
 			}
 		}
 		if err := cfg.fsys.WriteFile(ctx, mPath, data, fs.WriteOptions{Mode: 0o644, Overwrite: true}); err != nil {
-			return exitErr(1, "write manifest: %v", err)
+			return hint(exitErr(1, "write manifest: %v", err), "check that the repository directory is writable")
 		}
 	}
 
@@ -191,7 +203,8 @@ func runScan(ctx context.Context, cfg *Config, write, review, includePrivate, ad
 		}
 	}
 	if adoptErr != nil {
-		return exitErr(1, "scan: adopt: %v", adoptErr)
+		return hint(exitErr(1, "scan: adopt: %v", adoptErr),
+			"check that the discovered files are readable and the repo is writable")
 	}
 	return nil
 }
@@ -258,7 +271,8 @@ func (c *Config) loadManifestOptional(ctx context.Context, cwd string, home path
 		if errors.Is(err, manifest.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			return nil, p, nil
 		}
-		return nil, p, exitErr(2, "%v", err)
+		return nil, p, hint(exitErr(2, "%v", err),
+			"fix manifest.toml, then run `dotctl validate`; scan did not write anything")
 	}
 	c.manifest = m
 	return m, p, nil

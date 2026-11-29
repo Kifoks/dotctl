@@ -10,7 +10,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dotctl/dotctl/internal/apply"
+	"github.com/dotctl/dotctl/internal/fs"
 	"github.com/dotctl/dotctl/internal/manifest"
+	"github.com/dotctl/dotctl/internal/path"
 	"github.com/dotctl/dotctl/internal/pkgmgr"
 )
 
@@ -36,6 +38,7 @@ func newApplyCmd(cfg *Config) *cobra.Command {
 	cmd.Flags().BoolVar(&f.skipPackages, "skip-packages", false, "do not query or install packages")
 	cmd.Flags().BoolVar(&f.keep, "keep", false, "keep local changes instead of aborting on drift")
 	cmd.Flags().StringSliceVar(&f.only, "only", nil, "only plan these entry ids")
+	_ = cmd.RegisterFlagCompletionFunc("only", entryIDCompletion(cfg))
 	cmd.Flags().BoolVar(&f.adoptMissing, "adopt-missing", false,
 		"copy a missing repository source from its system target before planning")
 	return cmd
@@ -52,6 +55,7 @@ func newDiffCmd(cfg *Config) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&f.skipPackages, "skip-packages", false, "do not query packages")
 	cmd.Flags().StringSliceVar(&f.only, "only", nil, "only plan these entry ids")
+	_ = cmd.RegisterFlagCompletionFunc("only", entryIDCompletion(cfg))
 	return cmd
 }
 
@@ -61,7 +65,9 @@ func newDiffCmd(cfg *Config) *cobra.Command {
 const emptyManifestHint = "manifest defines no dotfiles, so there was nothing to compare; run `dotctl scan --write --adopt` or add entries with `dotctl add <file>`"
 
 func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
-	dry := cfg.DryRun || f.diffOnly
+	// --check is a dry run that reports through the exit code; it must never
+	// write, including on the first apply.
+	dry := cfg.DryRun || f.diffOnly || f.check
 	r, err := cfg.resolveManifest(ctx)
 	if err != nil {
 		return err
@@ -80,7 +86,8 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 		var warns []string
 		adopted, warns, err = eng.AdoptMissing(ctx, r, f.only)
 		if err != nil {
-			return exitErr(1, "%v", err)
+			return hint(exitErr(1, "%v", err),
+				"check that the system target is readable and the repo is writable")
 		}
 		for _, w := range warns {
 			cfg.warn("%s", w)
@@ -100,6 +107,25 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 	if err != nil {
 		return err
 	}
+
+	// A filter that matches nothing is not the same as an empty manifest; say
+	// which one happened.
+	emptyPlanHint := emptyManifestHint
+	if len(f.only) > 0 {
+		emptyPlanHint = fmt.Sprintf("no entries match --only %s; run `dotctl status` to list entry ids",
+			strings.Join(f.only, ", "))
+	}
+
+	// The very first apply has no state to compare against, so dotctl shows a
+	// dry-run preview and asks before writing anything. A missing state file is
+	// the only signal available without changing the state schema.
+	firstRun := false
+	if !dry {
+		if ok, statErr := fs.Exists(ctx, cfg.realFSOr(), dir.Join("state.json")); statErr == nil && !ok {
+			firstRun = true
+		}
+	}
+
 	var store *apply.Store
 	if dry {
 		if ro, err := apply.OpenStateReadOnly(ctx, cfg.fsys, dir); err == nil {
@@ -108,7 +134,11 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 	} else {
 		store, err = apply.OpenState(ctx, cfg.fsys, dir)
 		if err != nil {
-			return exitErr(1, "%v", err)
+			if errors.Is(err, apply.ErrLocked) {
+				return hint(exitErr(1, "%v", err), "wait for the other dotctl process, then retry")
+			}
+			return hint(exitErr(1, "%v", err),
+				"check that the state directory is writable, or pass --state-dir PATH")
 		}
 		defer store.Close()
 		eng.State = store
@@ -127,7 +157,8 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 	}
 	plan, err := eng.Plan(ctx, r, opts)
 	if err != nil {
-		return exitErr(1, "%v", err)
+		return hint(exitErr(1, "%v", err),
+			"run `dotctl validate` to check the manifest, then retry")
 	}
 	diffs, err := eng.Diff(ctx, plan)
 	if err != nil {
@@ -146,7 +177,7 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 				"files":     diffJSON(diffs),
 			}
 			if len(plan.Entries) == 0 {
-				payload["warning"] = emptyManifestHint
+				payload["warning"] = emptyPlanHint
 			}
 			if err := cfg.printJSON(payload); err != nil {
 				return err
@@ -157,7 +188,7 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 				cfg.printf("%s", cfg.renderDiff(diffs))
 			}
 			if len(plan.Entries) == 0 {
-				cfg.warn("%s", emptyManifestHint)
+				cfg.warn("%s", emptyPlanHint)
 			} else {
 				summary := fmt.Sprintf("%d of %d entries need changes.", plan.Changed(), len(plan.Entries))
 				if plan.Changed() == 0 {
@@ -179,26 +210,42 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 
 	switch {
 	case len(plan.Entries) == 0:
-		cfg.warn("%s", emptyManifestHint)
+		cfg.warn("%s", emptyPlanHint)
 	case plan.Changed() == 0:
 		cfg.successf("Already up to date.")
 	default:
-		if !cfg.Quiet {
+		if firstRun && !cfg.JSON {
+			cfg.infof("First apply: no state found. This is a preview; confirm to write these changes.")
+		}
+		if !cfg.Quiet || firstRun {
 			cfg.printf("%s", cfg.renderPlanNotes(plan))
 			cfg.printf("%s", cfg.renderDiff(diffs))
 			if table := cfg.pendingTable(plan); table != "" {
 				cfg.printf("\n%s\n\n", table)
 			}
 		}
-		if !cfg.confirm(ctx, "Apply these changes?") {
+		proceed := false
+		if firstRun {
+			proceed = cfg.confirmFirstApply(ctx, "Apply these changes?")
+		} else {
+			proceed = cfg.confirm(ctx, "Apply these changes?")
+		}
+		if !proceed {
 			return &ExitError{Code: 1, Err: errors.New("aborted by user")}
 		}
 	}
 
+	progress := cfg.newProgress("Applying", len(plan.Entries))
+	if progress.Enabled() {
+		opts.OnProgress = func(index, total int, entryID string, target path.AbsPath) {
+			progress.Update(index, entryID+" ("+cfg.shortPath(target)+")")
+		}
+	}
 	report, applyErr := eng.Apply(ctx, plan, opts)
+	progress.Finish()
 	cfg.printReport(report)
 	if applyErr != nil && len(report.Errors) == 0 {
-		return exitErr(1, "%v", applyErr)
+		return hint(exitErr(1, "%v", applyErr), "rerun with -v for the underlying error")
 	}
 
 	pkgFailed := []string{}
@@ -267,7 +314,8 @@ func (c *Config) applyPackages(ctx context.Context, r *manifest.Resolved, store 
 
 	timeout, err := r.Settings.PackageTimeoutDuration()
 	if err != nil {
-		return nil, exitErr(2, "%v", err)
+		return nil, hint(exitErr(2, "%v", err),
+			`set settings.package_timeout to a Go duration such as "15m"`)
 	}
 	for _, name := range names {
 		group := r.Packages[name]
@@ -292,20 +340,32 @@ func (c *Config) applyPackages(ctx context.Context, r *manifest.Resolved, store 
 			continue
 		}
 		var results []pkgmgr.Result
-		err = c.ui().Spinner(ctx,
-			fmt.Sprintf("Installing %d package(s) with %s %s...", len(specs), name, rep.Version),
-			func(ctx context.Context) error {
-				var installErr error
-				results, installErr = m.Install(ctx, specs, pkgmgr.InstallOptions{
-					DryRun:   false,
-					Elevated: rep.Elevated,
-					Timeout:  timeout,
-					OnEvent: func(e pkgmgr.Event) {
-						c.log.Info(e.Manager, "msg", e.Message)
-					},
-				})
-				return installErr
+		label := fmt.Sprintf("Installing %d package(s) with %s", len(specs), name)
+		prog := c.newProgress(label, len(specs))
+		install := func(ctx context.Context) error {
+			var installErr error
+			done := 0
+			results, installErr = m.Install(ctx, specs, pkgmgr.InstallOptions{
+				DryRun:   false,
+				Elevated: rep.Elevated,
+				Timeout:  timeout,
+				OnEvent: func(e pkgmgr.Event) {
+					c.log.Info(e.Manager, "msg", e.Message)
+					if prog.Enabled() {
+						done++
+						prog.Update(done, e.Message)
+					}
+				},
 			})
+			return installErr
+		}
+		if prog.Enabled() {
+			err = install(ctx)
+			prog.Update(len(results), "")
+			prog.Finish()
+		} else {
+			err = c.ui().Spinner(ctx, label+"...", install)
+		}
 		if err != nil {
 			c.warn("packages.%s: %v", name, err)
 		}

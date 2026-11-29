@@ -20,6 +20,20 @@ const FileName = "manifest.toml"
 // ErrNotFound is returned when no manifest exists.
 var ErrNotFound = errors.New("manifest.toml not found")
 
+// Decode parses manifest bytes without running semantic validation. It is for
+// tools that collect their own list of problems (`dotctl validate`); normal
+// command loading uses Parse, which is fail-fast.
+func Decode(data []byte) (*Manifest, error) {
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	dec := petoml.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var m Manifest
+	if err := dec.Decode(&m); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
 // Parse decodes and validates manifest bytes. A UTF-8 BOM is tolerated because
 // Windows editors like to add one.
 func Parse(data []byte) (*Manifest, error) {

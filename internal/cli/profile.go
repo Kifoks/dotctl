@@ -77,7 +77,8 @@ func newProfileCmd(cfg *Config) *cobra.Command {
 				}
 				name := args[0]
 				if _, ok := m.Profiles[name]; !ok {
-					return exitErr(2, "profile %q does not exist", name)
+					return hintExit(2, "run `dotctl profile list` to see the available profiles",
+						"profile %q does not exist", name)
 				}
 				m.DefaultProfile = name
 				p, err := cfg.manifestPath(ctx)

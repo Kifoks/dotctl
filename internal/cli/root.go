@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"sort"
 	"strings"
 
 	"filippo.io/age"
@@ -75,6 +76,7 @@ type Config struct {
 	manifest *manifest.Manifest
 	log      *slog.Logger
 	view     *tui.UI
+	cmdName  string
 }
 
 // NewRoot builds the command tree.
@@ -96,7 +98,7 @@ func NewRoot(cfg *Config) *cobra.Command {
 	pf.BoolVar(&cfg.DryRun, "dry-run", false, "show what would change without changing anything")
 	pf.BoolVarP(&cfg.Yes, "yes", "y", false, "assume yes; do not prompt")
 	pf.BoolVar(&cfg.JSON, "json", false, "machine-readable output")
-	pf.CountVarP(&cfg.Verbose, "verbose", "v", "increase logging verbosity")
+	pf.CountVarP(&cfg.Verbose, "verbose", "v", "increase logging verbosity (twice: show underlying errors, three times: stack trace)")
 	pf.BoolVarP(&cfg.Quiet, "quiet", "q", false, "only print warnings and errors")
 	pf.BoolVar(&cfg.NoColor, "no-color", false, "disable colors and decorative output (also honours NO_COLOR)")
 	pf.BoolVar(&cfg.Offline, "offline", false, "do not run package manager commands")
@@ -106,6 +108,21 @@ func NewRoot(cfg *Config) *cobra.Command {
 	pf.StringToStringVar(&cfg.Vars, "var", nil, "template variable override (key=value)")
 	root.SetOut(cfg.Out)
 	root.SetErr(cfg.Err)
+	_ = root.RegisterFlagCompletionFunc("profile", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		cfg.ensureRuntime()
+		m, err := cfg.loadManifest(cmd.Context())
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		names := make([]string, 0, len(m.Profiles))
+		for name := range m.Profiles {
+			if strings.HasPrefix(name, toComplete) {
+				names = append(names, name)
+			}
+		}
+		sort.Strings(names)
+		return names, cobra.ShellCompDirectiveNoFileComp
+	})
 
 	root.AddCommand(
 		newVersionCmd(cfg),
@@ -120,9 +137,30 @@ func NewRoot(cfg *Config) *cobra.Command {
 		newProfileCmd(cfg),
 		newBackupCmd(cfg),
 		newDoctorCmd(cfg),
+		newValidateCmd(cfg),
 		newCompletionCmd(root, cfg),
 	)
 	return root
+}
+
+// entryIDCompletion completes --only from the resolved manifest. Manifest
+// problems simply disable completion; they must never print to the shell.
+func entryIDCompletion(cfg *Config) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	return func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		cfg.ensureRuntime()
+		r, err := cfg.resolveManifest(cmd.Context())
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		ids := make([]string, 0, len(r.Entries))
+		for _, e := range r.Entries {
+			if strings.HasPrefix(e.ID, toComplete) {
+				ids = append(ids, e.ID)
+			}
+		}
+		sort.Strings(ids)
+		return ids, cobra.ShellCompDirectiveNoFileComp
+	}
 }
 
 // Execute runs dotctl and returns a process exit code.
@@ -143,18 +181,34 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, stdin
 	return 1
 }
 
-// printTopError renders a command failure in dotctl's error style.
+// printTopError renders a command failure in dotctl's error style:
+// "dotctl: <command>: <what>: <why> (hint: <next step>)".
 func (c *Config) printTopError(w io.Writer, err error) {
-	msg := fmt.Sprintf("dotctl: %v", err)
+	prefix := "dotctl:"
+	msg := userError(err)
+	if c.cmdName != "" {
+		prefix = "dotctl: " + c.cmdName + ":"
+		// Command code sometimes prefixes its own name; do not say it twice.
+		msg = strings.TrimPrefix(msg, c.cmdName+": ")
+	}
+	msg = prefix + " " + msg
 	u := tui.New(w, w, nil, c.NoColor || c.JSON)
 	if u.Plain() {
 		fmt.Fprintln(w, msg)
-		return
+	} else {
+		fmt.Fprintf(w, "%s %s\n", u.Styles.Paint(tui.KindError, tui.IconError), u.Styles.Red(msg))
 	}
-	fmt.Fprintf(w, "%s %s\n", u.Styles.Paint(tui.KindError, tui.IconError), u.Styles.Red(msg))
+	if c.Verbose >= 2 {
+		fmt.Fprint(w, verboseError(err))
+	}
+	if c.Verbose >= 3 {
+		fmt.Fprint(w, stackTrace())
+	}
 }
 
-func (c *Config) setup(cmd *cobra.Command) error {
+// ensureRuntime builds the filesystem and platform lazily. Shell completion
+// callbacks may run without PersistentPreRun, so they cannot assume setup ran.
+func (c *Config) ensureRuntime() {
 	if c.fsys == nil {
 		c.realFS = fs.NewReal()
 		c.fsys = c.realFS
@@ -163,11 +217,16 @@ func (c *Config) setup(cmd *cobra.Command) error {
 		}
 	}
 	if c.plat == nil {
-		c.plat = platform.New(c.fsys)
+		c.plat = platform.New(c.realFSOr())
 	}
 	if c.Vars == nil {
 		c.Vars = map[string]string{}
 	}
+}
+
+func (c *Config) setup(cmd *cobra.Command) error {
+	c.cmdName = strings.TrimSpace(strings.TrimPrefix(cmd.CommandPath(), "dotctl"))
+	c.ensureRuntime()
 	level := slog.LevelWarn
 	switch {
 	case c.Verbose >= 2:
@@ -232,7 +291,8 @@ func (c *Config) resolveRepo(ctx context.Context) error {
 	}
 	root, err := manifest.FindRoot(ctx, c.fsys, start)
 	if err != nil {
-		return exitErr(2, "%v", err)
+		return hint(exitErr(2, "%v", err),
+			"run `dotctl init` in the repository, or pass --repo PATH")
 	}
 	c.repo = root
 	return nil
@@ -262,7 +322,8 @@ func (c *Config) loadManifest(ctx context.Context) (*manifest.Manifest, error) {
 	}
 	m, err := manifest.Load(ctx, c.fsys, p)
 	if err != nil {
-		return nil, exitErr(2, "%v", err)
+		return nil, hint(exitErr(2, "%v", err),
+			"fix the manifest, then run `dotctl validate` to see every problem at once")
 	}
 	c.manifest = m
 	return m, nil
@@ -285,7 +346,8 @@ func (c *Config) resolveManifest(ctx context.Context) (*manifest.Resolved, error
 		Vars:    c.Vars,
 	})
 	if err != nil {
-		return nil, exitErr(2, "%v", err)
+		return nil, hint(exitErr(2, "%v", err),
+			"run `dotctl validate`, or select another profile with --profile")
 	}
 	return r, nil
 }
@@ -508,6 +570,31 @@ func (c *Config) confirm(ctx context.Context, prompt string) bool {
 	}
 	line = strings.ToLower(strings.TrimSpace(line))
 	return line == "y" || line == "yes"
+}
+
+// confirmFirstApply is the first-run prompt. Unlike confirm, an empty answer
+// means yes: the user has just reviewed a complete preview and the documented
+// prompt is "Y/n". The line-based fallback keeps pipes and tests working.
+func (c *Config) confirmFirstApply(ctx context.Context, prompt string) bool {
+	if c.Yes {
+		return true
+	}
+	if c.In != nil {
+		if ok, err := c.ui().Confirm(ctx, prompt, "First apply: review the preview above before writing."); err == nil {
+			return ok
+		} else if !errors.Is(err, tui.ErrNotInteractive) {
+			c.warn("%v", err)
+		}
+	}
+	fmt.Fprintf(c.Out, "%s [Y/n] ", prompt)
+	reader := bufio.NewReader(c.In)
+	line, err := reader.ReadString('\n')
+	if err != nil && line == "" {
+		// EOF without an answer is not consent.
+		return false
+	}
+	line = strings.ToLower(strings.TrimSpace(line))
+	return line != "n" && line != "no"
 }
 
 func (c *Config) printf(format string, args ...any) {

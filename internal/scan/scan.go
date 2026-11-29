@@ -114,18 +114,39 @@ func (r AdoptResult) Empty() bool { return len(r.Adopted) == 0 }
 // Scanner runs detectors.
 type Scanner struct {
 	Detectors []Detector
+	// Progress, when set, receives the 1-based detector index, the number of
+	// detectors that will run, and the detector id before each one runs.
+	Progress func(index, total int, detector string)
 }
 
 // New returns a Scanner with the default detectors.
 func New() *Scanner { return &Scanner{Detectors: defaultDetectors()} }
 
+// SupportedIDs lists the detector ids that run on os. Callers use it to size a
+// progress indicator before starting the scan.
+func (s *Scanner) SupportedIDs(os platform.OS) []string {
+	ids := make([]string, 0, len(s.Detectors))
+	for _, d := range s.Detectors {
+		if supportsOS(d, os) {
+			ids = append(ids, d.ID())
+		}
+	}
+	return ids
+}
+
 // Run executes every detector that supports the current OS.
 func (s *Scanner) Run(ctx context.Context, env Env) (Result, error) {
 	var res Result
 	seen := map[string]bool{}
+	total := len(s.SupportedIDs(env.Platform.OS()))
+	index := 0
 	for _, d := range s.Detectors {
 		if !supportsOS(d, env.Platform.OS()) {
 			continue
+		}
+		index++
+		if s.Progress != nil {
+			s.Progress(index, total, d.ID())
 		}
 		cands, err := d.Detect(ctx, env)
 		if err != nil {

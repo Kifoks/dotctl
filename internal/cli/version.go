@@ -45,8 +45,13 @@ func newVersionCmd(cfg *Config) *cobra.Command {
 
 func newCompletionCmd(root *cobra.Command, cfg *Config) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:       "completion [bash|zsh|fish|powershell]",
-		Short:     "Generate shell completion scripts",
+		Use:   "completion [bash|zsh|fish|powershell]",
+		Short: "Generate shell completion scripts",
+		Long: "Generate a completion script for the given shell.\n\n" +
+			"  bash:       source <(dotctl completion bash)\n" +
+			"  zsh:        dotctl completion zsh > \"${fpath[1]}/_dotctl\"\n" +
+			"  fish:       dotctl completion fish > ~/.config/fish/completions/dotctl.fish\n" +
+			"  powershell: dotctl completion powershell | Out-String | Invoke-Expression",
 		Args:      cobra.ExactArgs(1),
 		ValidArgs: []string{"bash", "zsh", "fish", "powershell"},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -60,7 +65,8 @@ func newCompletionCmd(root *cobra.Command, cfg *Config) *cobra.Command {
 			case "powershell":
 				return root.GenPowerShellCompletionWithDesc(cfg.Out)
 			default:
-				return exitErr(2, "unsupported shell %q (want bash, zsh, fish, or powershell)", args[0])
+				return hintExit(2, "choose bash, zsh, fish, or powershell",
+					"unsupported shell %q", args[0])
 			}
 		},
 	}

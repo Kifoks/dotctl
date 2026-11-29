@@ -16,6 +16,7 @@ binary on Windows 11 (amd64).
 | `internal/platform` Linux + Windows + unsupported stub | done |
 | Manifest load/validate/encode (schema 1, strict fields) | done, tested |
 | `init`, `manifest fmt`, `manifest validate`, `version`, `completion` | done |
+| `dotctl validate` (aggregated errors, line refs, path/template checks) | done, tested |
 | `init --force` keeps the replaced manifest as `manifest.toml.bak` | done, tested |
 | `init` identity path: OS-native placeholder for `age.key` (`${APPDATA}` on Windows, `${HOME}` on Linux), cross-OS expansion aliases | done, tested |
 | State store (`state.json`, flock, atomic write) | done |
@@ -82,6 +83,10 @@ binary on Windows 11 (amd64).
 | `apply` pending-change summary and huh confirmation prompt | done |
 | Plain fallback for `--no-color`, `NO_COLOR`, `--json`, and non-TTY output | done, tested |
 | `doctor --json` | added |
+| `doctor`: Go runtime, git identity, state writability and lock, age engine | added, tested |
+| Progress bars for `apply`, `scan`, package installs (TTY only, `--quiet`-aware) | added, tested |
+| First-apply dry-run preview with `[Y/n]` confirmation | added, tested |
+| Error format `dotctl: <command>: <what>: <why> (hint: ...)`, `-vv`/`-vvv` detail | added |
 | `diff --json` / `apply --dry-run --json` | added |
 | README UX previews (`docs/assets/*.svg`) | added |
 | Screen-recorded GIFs for the README | not recorded yet |

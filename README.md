@@ -40,6 +40,9 @@ Think of it like a recipe. The recipe is in git. `dotctl apply` is the cook.
 | Install programs | apt, cargo, npm (Linux); winget, scoop, choco, cargo, npm (Windows) |
 | Use different settings at work and at home | profiles |
 | Fill in values per computer | tiny template engine |
+| Check the list before using it | `dotctl validate` reports every problem, with line numbers |
+| Tab-complete everything | `dotctl completion bash\|zsh\|fish\|powershell` |
+| Watch long operations | progress bars for `apply`, `scan`, and package installs |
 
 It does **not**:
 
@@ -73,6 +76,10 @@ removals, dim context:
 and state as separate check tables:
 
 ![dotctl doctor](docs/assets/doctor.svg)
+
+Long operations show a progress bar with the current item
+(`Applying: ~/.gitconfig`). Bars are only drawn on an interactive terminal;
+`--quiet`, `--json`, and piping all disable them.
 
 Colors, icons, borders, and animation are only used when stdout is a terminal.
 `--no-color`, `NO_COLOR=1`, `--json`, and any pipe or redirect all get clean,
@@ -180,24 +187,39 @@ dotctl add ~/.npmrc --encrypt    # store it as age ciphertext
 > `scan --adopt` handles regular discovered files. Encrypted, templated, and
 > directory-tree entries are reported and left for `dotctl add` or manual setup.
 
-### 5. Preview the result
+### 5. Check the list
+
+```sh
+dotctl validate
+```
+
+This reads the manifest, expands every target, checks profile references,
+duplicate targets, and template syntax, and prints every problem it finds with a
+line number. It changes nothing. Exit code `0` means valid, `1` means problems.
+
+### 6. Preview the result
 
 ```sh
 dotctl apply --dry-run
 ```
 
 Read the diff. It shows exactly what would change. Nothing has changed yet.
+`dotctl diff` does the same thing and shows up in tab-completion.
 
-### 6. Do it
+### 7. Do it
 
 ```sh
 dotctl apply
 ```
 
+The first apply has no state to compare against, so dotctl automatically shows
+the same preview a dry run would, then asks before writing anything. Answer
+`Y` (the default), or pass `--yes` for unattended first runs.
+
 dotctl backs up anything it replaces, writes the files, and remembers what it
 did in a small state file.
 
-### 7. Check it is stable
+### 8. Check it is stable
 
 ```sh
 dotctl apply
@@ -283,17 +305,18 @@ Paths are resolved strictly for Linux and Windows. macOS is not supported.
 | `dotctl scan --write --adopt` | Also copies files into the repo and links them back (`--adopt` implies `--write`) | careful (writes to system) |
 | `dotctl apply --dry-run` | Shows what would change | yes, writes nothing |
 | `dotctl diff` | Same as `apply --dry-run` | yes |
+| `dotctl validate` | Checks `manifest.toml` and reports every problem at once | yes, reads only |
 | `dotctl apply` | Changes the computer to match the list | use preview first |
 | `dotctl apply --adopt-missing` | Copies a missing repo source from its system file, then applies | writes the repo |
 | `dotctl apply --check` | Exits 1 when changes are pending (for scripts) | yes |
 | `dotctl status` | Says what is out of date | yes |
-| `dotctl doctor` | Checks the machine: paths, links, package managers, keys | yes |
-| `dotctl manifest validate` | Checks `manifest.toml` for mistakes | yes |
+| `dotctl doctor` | Checks the machine: paths, links, package managers, keys, git | yes |
+| `dotctl manifest validate` | Older fail-fast manifest check | yes |
 | `dotctl manifest fmt` | Rewrites `manifest.toml` in tidy order | yes |
 | `dotctl profile list` / `use` | Shows or switches profiles | yes |
 | `dotctl backup list` / `restore` / `prune` | Manages backups | yes |
 | `dotctl secret ...` | Makes keys, encrypts files, edits the vault | careful |
-| `dotctl completion bash` | Shell tab-completion | yes |
+| `dotctl completion bash\|zsh\|fish\|powershell` | Shell tab-completion | yes |
 
 Useful flags:
 
@@ -304,7 +327,12 @@ Useful flags:
 - `--force` — overwrite files that somebody else changed.
 - `--keep` — leave those files alone instead.
 - `--offline` — never run package manager commands.
-- `-v` / `-q` — more or less output.
+- `--yes` — answer "yes" to every confirmation (including the first-apply preview).
+- `-v` / `-q` — more or less output. `-vv` adds the wrapped error chain; `-vvv`
+  also prints a stack trace.
+
+Progress bars appear only on an interactive terminal. `--quiet`, `--json`, and
+pipes or redirects turn them off automatically, so CI output stays clean.
 
 Exit codes: `0` fine, `1` failed, `2` bad usage or manifest, `3` conflict,
 `4` some packages failed (only when `strict_packages = true`), `5` secret or key
@@ -492,8 +520,14 @@ Something edited a managed file after dotctl wrote it. `--force` overwrites,
 `--keep` preserves your edit.
 
 **I edited `manifest.toml` by hand and broke it.**
-`dotctl manifest validate` names the bad line and field. TOML is picky about
-quotes and table order.
+`dotctl validate` names every bad field and line it can find. TOML is picky
+about quotes and table order. The older `dotctl manifest validate` still works
+but stops at the first error; prefer `dotctl validate`.
+
+**A command failed and the message is not enough to fix it.**
+Every error follows `dotctl: <command>: <what failed>: <why> (hint: <next step>)`.
+Rerun with `-vv` to print the wrapped error chain, or `-vvv` to include a stack
+trace.
 
 ---
 

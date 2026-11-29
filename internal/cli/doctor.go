@@ -4,8 +4,15 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"runtime"
 	"sort"
+	"strings"
+	"time"
 
+	gover "go/version"
+
+	"github.com/gofrs/flock"
 	"github.com/spf13/cobra"
 
 	"github.com/dotctl/dotctl/internal/crypto"
@@ -16,6 +23,11 @@ import (
 	"github.com/dotctl/dotctl/internal/platform"
 	"github.com/dotctl/dotctl/internal/tui"
 )
+
+// minGoVersion is the oldest Go runtime dotctl builds against (see go.mod).
+// The check is advisory: a binary always contains its own runtime, so this
+// catches a build from an unexpectedly old toolchain, not a user action.
+const minGoVersion = "go1.26"
 
 // doctorRow is one line of a doctor section.
 type doctorRow struct {
@@ -44,6 +56,8 @@ func newDoctorCmd(cfg *Config) *cobra.Command {
 				"arch": string(p.Arch()),
 			}
 			sections := []doctorSection{environmentSection(ctx, cfg, p, payload)}
+			sections = append(sections, runtimeSection(ctx, cfg, payload))
+			sections = append(sections, gitSection(ctx, cfg, payload))
 			sections = append(sections, capabilitiesSection(ctx, cfg, p, payload))
 			sections = append(sections, managersSection(ctx, cfg, payload))
 			sections = append(sections, manifestSection(ctx, cfg, payload))
@@ -136,6 +150,77 @@ func environmentSection(ctx context.Context, cfg *Config, p platform.Platform, p
 		payload["distro"] = map[string]any{"id": distro.ID, "family": distro.Family, "wsl": distro.WSL}
 	}
 	return doctorSection{title: "Environment", rows: rows}
+}
+
+// runtimeSection reports the Go runtime the binary was built with. dotctl
+// compiles its dependencies in, so a mismatch is a build problem, not a
+// missing dependency the user can install.
+func runtimeSection(ctx context.Context, cfg *Config, payload map[string]any) doctorSection {
+	version := runtime.Version()
+	row := okRow("Go runtime", version)
+	kind := "ok"
+	if !gover.IsValid(version) || gover.Compare(version, minGoVersion) < 0 {
+		row = warnRow("Go runtime", fmt.Sprintf("%s (want %s or newer; rebuild with a current toolchain)", version, minGoVersion))
+		kind = "unsupported"
+	}
+	payload["runtime"] = map[string]any{
+		"go": version, "minimum": minGoVersion, "state": kind,
+		"goos": runtime.GOOS, "goarch": runtime.GOARCH,
+	}
+	return doctorSection{title: "Runtime", rows: []doctorRow{row}}
+}
+
+// gitSection checks that git exists and can be attributed. dotctl never runs
+// git itself, but the repository workflow does, so a broken identity is worth
+// naming before the first commit.
+func gitSection(ctx context.Context, cfg *Config, payload map[string]any) doctorSection {
+	rows := make([]doctorRow, 0, 3)
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		rows = append(rows, warnRow("git", "not found in PATH (hint: install git, then reopen the terminal)"))
+		payload["git"] = map[string]any{"available": false, "reason": "not found in PATH"}
+		return doctorSection{title: "Git", rows: rows}
+	}
+	ver := "unknown"
+	if out, err := runGit(ctx, "version"); err == nil {
+		ver = strings.TrimSpace(out)
+	}
+	rows = append(rows, okRow("git", fmt.Sprintf("%s (%s)", ver, gitPath)))
+
+	name, nameErr := runGit(ctx, "config", "--get", "user.name")
+	email, emailErr := runGit(ctx, "config", "--get", "user.email")
+	gitInfo := map[string]any{"available": true, "path": gitPath, "version": ver}
+	switch {
+	case nameErr != nil || strings.TrimSpace(name) == "":
+		rows = append(rows, warnRow("user.name", `not set (hint: git config --global user.name "Your Name")`))
+		gitInfo["user_name"] = ""
+	default:
+		rows = append(rows, okRow("user.name", strings.TrimSpace(name)))
+		gitInfo["user_name"] = strings.TrimSpace(name)
+	}
+	switch {
+	case emailErr != nil || strings.TrimSpace(email) == "":
+		rows = append(rows, warnRow("user.email", "not set (hint: git config --global user.email you@example.com)"))
+		gitInfo["user_email"] = ""
+	default:
+		rows = append(rows, okRow("user.email", strings.TrimSpace(email)))
+		gitInfo["user_email"] = strings.TrimSpace(email)
+	}
+	payload["git"] = gitInfo
+	return doctorSection{title: "Git", rows: rows}
+}
+
+// runGit runs a short, non-interactive git query with a timeout.
+func runGit(ctx context.Context, args ...string) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "git", args...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
 }
 
 func capabilitiesSection(ctx context.Context, cfg *Config, p platform.Platform, payload map[string]any) doctorSection {
@@ -248,6 +333,19 @@ func manifestSection(ctx context.Context, cfg *Config, payload map[string]any) d
 	if row, ok := identityRow(ctx, cfg, m); ok {
 		rows = append(rows, row)
 	}
+	if m.Secrets != nil {
+		ageDetail := "built-in age engine (no external binary needed)"
+		ageRow := okRow("age", ageDetail)
+		if m.Secrets.Passphrase && os.Getenv(crypto.EnvPassword) == "" {
+			ageRow = warnRow("age", "built-in engine, but passphrase mode has no "+crypto.EnvPassword+
+				" set (hint: export it before apply)")
+		}
+		rows = append(rows, ageRow)
+		payload["age"] = map[string]any{
+			"engine": "built-in", "passphrase": m.Secrets.Passphrase,
+			"password_set": os.Getenv(crypto.EnvPassword) != "",
+		}
+	}
 	return doctorSection{title: "Manifest", rows: rows}
 }
 
@@ -272,7 +370,47 @@ func stateSection(ctx context.Context, cfg *Config, payload map[string]any) doct
 		rows = append(rows, infoRow("state.json", fmt.Sprintf("not created yet (%s)", statePath)))
 		payload["state"] = map[string]any{"path": statePath.String(), "exists": false}
 	}
+	rows = append(rows, writabilityRow(ctx, cfg, dir))
+	if lockRow, locked := stateLockRow(ctx, dir); lockRow.check != "" {
+		rows = append(rows, lockRow)
+		payload["state_lock"] = map[string]any{"locked": locked, "path": dir.Join("state.lock").String()}
+	}
 	return doctorSection{title: "State", rows: rows}
+}
+
+// writabilityRow proves the state directory is writable by creating and
+// removing a probe file. It creates the directory when missing, because apply
+// would do the same and a missing directory is not a problem.
+func writabilityRow(ctx context.Context, cfg *Config, dir path.AbsPath) doctorRow {
+	f := cfg.realFSOr()
+	if err := f.MkdirAll(ctx, dir, 0o700); err != nil {
+		return warnRow("writable", fmt.Sprintf("cannot create %s: %v (hint: check permissions or pass --state-dir)", dir, err))
+	}
+	probe := dir.Join(path.RelPath(fmt.Sprintf(".doctor-%d.tmp", os.Getpid())))
+	if err := f.WriteFile(ctx, probe, []byte("dotctl doctor"), fs.WriteOptions{Mode: 0o600, Overwrite: true}); err != nil {
+		return warnRow("writable", fmt.Sprintf("cannot write in %s: %v (hint: check permissions or pass --state-dir)", dir, err))
+	}
+	if err := f.Remove(ctx, probe); err != nil {
+		return warnRow("writable", fmt.Sprintf("probe file %s could not be removed: %v", probe, err))
+	}
+	return okRow("writable", dir.String())
+}
+
+// stateLockRow reports whether another dotctl process holds the state lock.
+func stateLockRow(ctx context.Context, dir path.AbsPath) (doctorRow, bool) {
+	lockPath := dir.Join("state.lock")
+	fl := flock.New(lockPath.Native())
+	locked, err := fl.TryLock()
+	if err != nil {
+		return warnRow("lock", fmt.Sprintf("cannot open %s: %v (hint: check the state directory permissions)", lockPath, err)), false
+	}
+	if !locked {
+		return warnRow("lock", "held: another dotctl process is running (hint: wait for it, then retry)"), true
+	}
+	if err := fl.Unlock(); err != nil {
+		return warnRow("lock", fmt.Sprintf("released the probe lock with an error: %v", err)), false
+	}
+	return okRow("lock", "free"), false
 }
 
 func identityRow(ctx context.Context, cfg *Config, m *manifest.Manifest) (doctorRow, bool) {

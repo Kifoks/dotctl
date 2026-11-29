@@ -35,6 +35,15 @@ func (c *Config) shortPath(p path.AbsPath) string {
 
 func (c *Config) title(text string) { c.ui().Title(text) }
 
+// newProgress returns a progress indicator, or nil when output is suppressed
+// by --quiet / --json. A nil *tui.Progress is safe to call.
+func (c *Config) newProgress(label string, total int) *tui.Progress {
+	if c.Quiet || c.JSON {
+		return nil
+	}
+	return c.ui().NewProgress(label, total)
+}
+
 func (c *Config) successf(format string, args ...any) { c.ui().Success(format, args...) }
 
 func (c *Config) infof(format string, args ...any) { c.ui().Info(format, args...) }
