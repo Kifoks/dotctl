@@ -79,7 +79,9 @@ func OpenState(ctx context.Context, f fs.FS, dir path.AbsPath) (*Store, error) {
 	s := &Store{path: dir.Join("state.json"), f: f, lock: fl}
 	st, err := s.load(ctx)
 	if err != nil {
-		_ = fl.Unlock()
+		if uerr := fl.Unlock(); uerr != nil {
+			return nil, fmt.Errorf("unlock state: %w (load: %v)", uerr, err)
+		}
 		return nil, err
 	}
 	s.state = st

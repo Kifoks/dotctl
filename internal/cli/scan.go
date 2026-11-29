@@ -113,8 +113,10 @@ func runScan(ctx context.Context, cfg *Config, write, review, includePrivate, ad
 		if existing != nil {
 			old, err := cfg.fsys.ReadFile(ctx, mPath)
 			if err == nil {
-				_ = cfg.fsys.WriteFile(ctx, mPath.Dir().Join(manifest.FileName+".bak"), old,
-					fs.WriteOptions{Mode: 0o644, Overwrite: true})
+				if werr := cfg.fsys.WriteFile(ctx, mPath.Dir().Join(manifest.FileName+".bak"), old,
+					fs.WriteOptions{Mode: 0o644, Overwrite: true}); werr != nil {
+					cfg.warn("scan: backup manifest: %v", werr)
+				}
 			}
 		}
 		if err := cfg.fsys.WriteFile(ctx, mPath, data, fs.WriteOptions{Mode: 0o644, Overwrite: true}); err != nil {

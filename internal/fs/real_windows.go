@@ -82,7 +82,9 @@ func createJunction(link, target string) error {
 		return fmt.Errorf("create junction %s: %w", linkAbs, err)
 	}
 	if err := writeJunctionReparse(linkAbs, targetAbs); err != nil {
-		_ = os.Remove(linkAbs)
+		if remErr := os.RemoveAll(linkAbs); remErr != nil {
+			return fmt.Errorf("remove failed junction %s: %w (original: %v)", linkAbs, remErr, err)
+		}
 		return err
 	}
 	return nil

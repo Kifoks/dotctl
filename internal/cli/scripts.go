@@ -8,8 +8,10 @@ import (
 	"runtime"
 )
 
-// runShell executes a manifest script with argv only (never a shell string on
-// the Go side; the shell receives the command as data).
+// runShell executes a manifest script as shell code. Trust boundary: manifests
+// and their [[scripts]] are trusted input; running them requires --allow-scripts
+// (see runScripts). The command string is interpreted by the chosen shell, so
+// only manifests from trusted sources should be applied with --allow-scripts.
 func runShell(ctx context.Context, shell, command, dir string, out, errOut io.Writer) error {
 	var name string
 	var args []string

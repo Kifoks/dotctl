@@ -176,8 +176,10 @@ func runSecretRekey(ctx context.Context, cfg *Config, opts secretRekeyOptions) e
 		return err
 	}
 	if old, err := cfg.fsys.ReadFile(ctx, mPath); err == nil {
-		_ = cfg.fsys.WriteFile(ctx, mPath.Dir().Join(manifest.FileName+".bak"), old,
-			fs.WriteOptions{Mode: 0o644, Overwrite: true})
+		if werr := cfg.fsys.WriteFile(ctx, mPath.Dir().Join(manifest.FileName+".bak"), old,
+			fs.WriteOptions{Mode: 0o644, Overwrite: true}); werr != nil {
+			cfg.warn("secret rekey: backup manifest: %v", werr)
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return exitErr(1, "secret rekey: ciphertext was rekeyed to %s but reading the manifest failed: %v", newRecipient, err)
 	}

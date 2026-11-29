@@ -160,17 +160,23 @@ func runAdd(ctx context.Context, cfg *Config, raw string, opts addOptions) error
 
 	// Keep a backup of the manifest, matching `scan --write`.
 	if old, err := cfg.fsys.ReadFile(ctx, mPath); err == nil {
-		_ = cfg.fsys.WriteFile(ctx, mPath.Dir().Join(manifest.FileName+".bak"), old,
-			fs.WriteOptions{Mode: 0o644, Overwrite: true})
+		if werr := cfg.fsys.WriteFile(ctx, mPath.Dir().Join(manifest.FileName+".bak"), old,
+			fs.WriteOptions{Mode: 0o644, Overwrite: true}); werr != nil {
+			cfg.warn("add: backup manifest: %v", werr)
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		_ = cfg.fsys.Remove(ctx, sourceAbs)
+		if rerr := cfg.fsys.Remove(ctx, sourceAbs); rerr != nil {
+			return exitErr(1, "add: remove %s: %v", sourceAbs, rerr)
+		}
 		m.Dotfiles = m.Dotfiles[:len(m.Dotfiles)-1]
 		return exitErr(1, "add: read manifest: %v", err)
 	}
 	if err := cfg.fsys.WriteFile(ctx, mPath, manifestData, fs.WriteOptions{Mode: 0o644, Overwrite: true}); err != nil {
 		// Do not leave an unreferenced copy behind if the manifest cannot be
 		// updated.
-		_ = cfg.fsys.Remove(ctx, sourceAbs)
+		if rerr := cfg.fsys.Remove(ctx, sourceAbs); rerr != nil {
+			return exitErr(1, "add: remove %s: %v", sourceAbs, rerr)
+		}
 		m.Dotfiles = m.Dotfiles[:len(m.Dotfiles)-1]
 		return exitErr(1, "add: write manifest: %v", err)
 	}
