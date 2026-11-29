@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,6 +36,10 @@ func TestDoctorRuntimeSectionReportsGoVersion(t *testing.T) {
 
 func TestDoctorStateWritabilityProbe(t *testing.T) {
 	dir := doctorTempDir(t).Join("state")
+	// A diagnostic must not create the state directory itself.
+	if err := os.MkdirAll(dir.Native(), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	row := writabilityRow(context.Background(), &Config{}, dir)
 	if row.kind != tui.KindSuccess {
 		t.Fatalf("writability row = %+v", row)
@@ -45,6 +50,17 @@ func TestDoctorStateWritabilityProbe(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("doctor left probe files behind: %v", entries)
+	}
+}
+
+func TestDoctorWritabilityDoesNotCreateStateDir(t *testing.T) {
+	dir := doctorTempDir(t).Join("state")
+	row := writabilityRow(context.Background(), &Config{}, dir)
+	if row.kind != tui.KindInfo {
+		t.Fatalf("writability row = %+v, want info for a missing dir", row)
+	}
+	if _, err := os.Stat(dir.Native()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("doctor created %s (err=%v)", dir, err)
 	}
 }
 

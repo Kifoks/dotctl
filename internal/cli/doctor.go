@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -378,13 +379,19 @@ func stateSection(ctx context.Context, cfg *Config, payload map[string]any) doct
 	return doctorSection{title: "State", rows: rows}
 }
 
-// writabilityRow proves the state directory is writable by creating and
-// removing a probe file. It creates the directory when missing, because apply
-// would do the same and a missing directory is not a problem.
+// writabilityRow proves the state directory is writable. Diagnostics must not
+// create the directory: when it is missing it reports that apply will create
+// it, and only an existing directory gets a probe file (created and removed
+// within the same call).
 func writabilityRow(ctx context.Context, cfg *Config, dir path.AbsPath) doctorRow {
 	f := cfg.realFSOr()
-	if err := f.MkdirAll(ctx, dir, 0o700); err != nil {
-		return warnRow("writable", fmt.Sprintf("cannot create %s: %v (hint: check permissions or pass --state-dir)", dir, err))
+	if info, err := f.Lstat(ctx, dir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return infoRow("writable", fmt.Sprintf("not created yet (%s); apply will create it", dir))
+		}
+		return warnRow("writable", fmt.Sprintf("cannot inspect %s: %v (hint: check permissions or pass --state-dir)", dir, err))
+	} else if info.Kind != fs.KindDir {
+		return warnRow("writable", fmt.Sprintf("%s exists but is not a directory (hint: pass --state-dir)", dir))
 	}
 	probe := dir.Join(path.RelPath(fmt.Sprintf(".doctor-%d.tmp", os.Getpid())))
 	if err := f.WriteFile(ctx, probe, []byte("dotctl doctor"), fs.WriteOptions{Mode: 0o600, Overwrite: true}); err != nil {
@@ -399,6 +406,9 @@ func writabilityRow(ctx context.Context, cfg *Config, dir path.AbsPath) doctorRo
 // stateLockRow reports whether another dotctl process holds the state lock.
 func stateLockRow(ctx context.Context, dir path.AbsPath) (doctorRow, bool) {
 	lockPath := dir.Join("state.lock")
+	if _, err := os.Stat(dir.Native()); errors.Is(err, os.ErrNotExist) {
+		return infoRow("lock", "not created yet; apply will create the state directory"), false
+	}
 	fl := flock.New(lockPath.Native())
 	locked, err := fl.TryLock()
 	if err != nil {
