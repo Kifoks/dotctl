@@ -26,7 +26,10 @@ func newStatusCmd(cfg *Config) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if store, err := apply.OpenStateReadOnly(ctx, cfg.realFSOr(), dir); err == nil {
+			store, err := apply.OpenStateReadOnly(ctx, cfg.realFSOr(), dir)
+			if err != nil {
+				cfg.warn("state file %s cannot be used (%v); continuing without it, so drift may be reported as MODIFIED instead of CONFLICT", dir.Join("state.json"), err)
+			} else {
 				eng.State = store
 			}
 			plan, err := eng.Plan(ctx, r, apply.Options{
