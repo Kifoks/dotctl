@@ -63,7 +63,7 @@ binary on Windows 11 (amd64).
 | Unit tests (path, fs, dry-run, manifest, apply, backups, crypto, template, scan) | done |
 | Cross-compile linux/windows amd64/arm64 | done (`make cross`) |
 | CI workflow (lint, test, cross-compile) | green on GitHub (linux + windows, testscript, Windows integration, gitleaks) |
-| Release workflow (goreleaser, cosign, SBOM, winget/scoop) | added; first tagged run pending |
+| Release workflow (goreleaser, cosign, SBOM, winget/scoop) | released `v1.2.0-beta`: 4 targets (Linux/Windows × amd64/arm64), checksums, cosign signature/certificate, SBOMs; winget/scoop publish when tokens are configured |
 | `testcontainers-go` Linux integration suite | done (Ubuntu 22.04/24.04, Debian 12; skips without Docker) |
 | `windows-latest` integration matrix (symlink on/off, long paths) | long paths + real-FS link strategies done; symlink-disabled path needs a non-admin/self-hosted runner |
 | Windows `rsrc.syso` with `longPathAware` + `asInvoker` | done (`internal/rsrcgen`, committed amd64/arm64 `.syso`, tested in the linked binary) |
