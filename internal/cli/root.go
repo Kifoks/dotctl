@@ -67,6 +67,16 @@ type Config struct {
 	Err io.Writer
 	In  io.Reader
 
+	// PasswordPrompt replaces the interactive master-password prompt. It is
+	// for tests; the CLI leaves it nil and uses crypto.ReadPassword.
+	PasswordPrompt func() (string, error)
+	// CredStore overrides the OS keyring backend (tests).
+	CredStore crypto.CredStore
+	// DisableKeyring skips the OS keyring even when one is available.
+	DisableKeyring bool
+	// Editor, when non-nil, replaces launching $VISUAL/$EDITOR (tests).
+	Editor func(path string) error
+
 	// Lazily initialised.
 	realFS   fs.FS
 	fsys     fs.FS
@@ -77,6 +87,7 @@ type Config struct {
 	log      *slog.Logger
 	view     *tui.UI
 	cmdName  string
+	password string
 }
 
 // NewRoot builds the command tree.
@@ -129,6 +140,7 @@ func NewRoot(cfg *Config) *cobra.Command {
 		newInitCmd(cfg),
 		newScanCmd(cfg),
 		newAddCmd(cfg),
+		newEditCmd(cfg),
 		newApplyCmd(cfg),
 		newDiffCmd(cfg),
 		newStatusCmd(cfg),
@@ -457,6 +469,50 @@ func secretLookup(v *crypto.Vault, refs []manifest.SecretRef) func(string) (stri
 	}
 }
 
+// credStore returns the configured OS keyring backend, or nil when the
+// platform has none or it has been disabled.
+func (c *Config) credStore() crypto.CredStore {
+	if c.DisableKeyring {
+		return nil
+	}
+	if c.CredStore != nil {
+		return c.CredStore
+	}
+	return crypto.DefaultCredStore()
+}
+
+// masterPassword resolves the master passphrase: DOTCTL_AGE_PASSWORD first,
+// then an injected prompt, then a terminal prompt. The result is cached for
+// the rest of the process so a command never asks twice.
+func (c *Config) masterPassword() (string, error) {
+	if c.password != "" {
+		return c.password, nil
+	}
+	if p := os.Getenv(crypto.EnvPassword); p != "" {
+		c.password = p
+		return p, nil
+	}
+	var (
+		p   string
+		err error
+	)
+	if c.PasswordPrompt != nil {
+		p, err = c.PasswordPrompt()
+	} else {
+		in := c.In
+		if in == nil {
+			in = os.Stdin
+		}
+		p, err = crypto.ReadPassword(in, c.Err, "Master password: ")
+	}
+	if err != nil {
+		return "", hint(exitErr(5, "passphrase mode is enabled, but no password is available: %v", err),
+			"set "+crypto.EnvPassword+" for non-interactive use")
+	}
+	c.password = p
+	return p, nil
+}
+
 // cryptoEngine builds an age engine and loads the vault.
 func (c *Config) cryptoEngine(ctx context.Context, r *manifest.Resolved) (crypto.Engine, *crypto.Vault, error) {
 	home, err := c.homeDir(ctx)
@@ -470,7 +526,10 @@ func (c *Config) cryptoEngine(ctx context.Context, r *manifest.Resolved) (crypto
 	var identities []age.Identity
 	if r.Secrets.Passphrase {
 		if password == "" {
-			return nil, nil, exitErr(5, "passphrase mode is enabled; set %s to decrypt non-interactively", crypto.EnvPassword)
+			password, err = c.masterPassword()
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 		rec, err := crypto.ScryptRecipient(password)
 		if err != nil {
@@ -484,7 +543,12 @@ func (c *Config) cryptoEngine(ctx context.Context, r *manifest.Resolved) (crypto
 		identities = append(identities, id)
 	}
 
-	kr := &crypto.Keyring{AllowInsecure: false, Password: password}
+	kr := &crypto.Keyring{
+		AllowInsecure:  false,
+		Password:       password,
+		CredStore:      c.CredStore,
+		DisableKeyring: c.DisableKeyring,
+	}
 	if r.Secrets.IdentityFile != "" {
 		abs, err := path.Expand(path.ExtPath(r.Secrets.IdentityFile), env)
 		if err != nil {

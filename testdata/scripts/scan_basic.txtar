@@ -1,0 +1,17 @@
+# A fresh repository initialises, writes its skeleton, and validates.
+env HOME=$WORK/home
+env USERPROFILE=$WORK/home
+env APPDATA=$WORK/appdata
+env LOCALAPPDATA=$WORK/localappdata
+env XDG_CONFIG_HOME=$WORK/xdg-config
+env XDG_STATE_HOME=$WORK/xdg-state
+env XDG_CACHE_HOME=$WORK/xdg-cache
+mkdir $WORK/home $WORK/appdata $WORK/localappdata
+mkdir $WORK/xdg-config $WORK/xdg-state $WORK/xdg-cache $WORK/repo
+
+dotctl init --repo $WORK/repo --no-color
+exists $WORK/repo/manifest.toml
+exists $WORK/repo/.gitignore
+
+dotctl validate --repo $WORK/repo --state-dir $WORK/state --no-color
+stdout 'is valid: 0 dotfiles'

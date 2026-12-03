@@ -5,6 +5,9 @@
 .gocache/
 *.exe
 *.syso
+# Generated Windows resources are part of the source tree.
+!cmd/dotctl/rsrc_windows_amd64.syso
+!cmd/dotctl/rsrc_windows_arm64.syso
 manifest.toml.bak
 
 # OS noise

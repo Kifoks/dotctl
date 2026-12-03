@@ -230,6 +230,7 @@ func UnifiedDiff(oldName, newName string, old, new []byte) (string, bool) {
 			if oi < oldEnd {
 				h.lines = append(h.lines, " "+oldLines[oi])
 				h.oldCount++
+				h.newCount++
 				oi++
 				ni++
 				continue

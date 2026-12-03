@@ -54,7 +54,7 @@ binary on Windows 11 (amd64).
 | Availability model (`CLIMissing`, `UnsupportedOS`, `Broken`, …) | done |
 | `status`, `doctor`, `backup`, `profile` commands | done |
 | `add` (adopt a local file, `--encrypt`/`--template`, idempotent) | done, tested |
-| `[[scripts]]` gated behind `--allow-scripts` | done (not yet e2e tested) |
+| `[[scripts]]` gated behind `--allow-scripts` | done, tested (e2e, run_onchange) |
 
 ## M4 - hardening and distribution
 
@@ -62,15 +62,15 @@ binary on Windows 11 (amd64).
 | --- | --- |
 | Unit tests (path, fs, dry-run, manifest, apply, backups, crypto, template, scan) | done |
 | Cross-compile linux/windows amd64/arm64 | done (`make cross`) |
-| CI workflow (lint, test, cross-compile) | added, not yet run on GitHub |
-| Goreleaser config | added, not yet run |
-| `testcontainers-go` Linux integration suite | not implemented |
-| `windows-latest` integration matrix (symlink on/off, long paths) | not implemented |
-| Windows `rsrc.syso` with `longPathAware` + `asInvoker` | not implemented (build step documented) |
-| Authenticode / cosign signing, winget + scoop publishing | not implemented |
-| interactive password prompt, keyring backends | not implemented |
-| `edit` command, `manifest migrate` | not implemented |
-| Golden testdata trees (`testdata/golden`) and `testscript` suites | not implemented |
+| CI workflow (lint, test, cross-compile) | added; includes testscript, Windows integration, gitleaks; first GitHub run pending |
+| Release workflow (goreleaser, cosign, SBOM, winget/scoop) | added; first tagged run pending |
+| `testcontainers-go` Linux integration suite | done (Ubuntu 22.04/24.04, Debian 12; skips without Docker) |
+| `windows-latest` integration matrix (symlink on/off, long paths) | long paths + real-FS link strategies done; symlink-disabled path needs a non-admin/self-hosted runner |
+| Windows `rsrc.syso` with `longPathAware` + `asInvoker` | done (`internal/rsrcgen`, committed amd64/arm64 `.syso`, tested in the linked binary) |
+| Authenticode / cosign signing, winget + scoop publishing | configured (cosign keyless, winget/scoop skip without tokens); first publish pending |
+| interactive password prompt, keyring backends | done, tested (Windows Credential Manager, Secret Service via `secret-tool`) |
+| `edit` command, `manifest migrate` | done, tested |
+| Golden testdata trees (`testdata/golden`) and `testscript` suites | done (manifest + diff goldens, four command-level scripts) |
 
 ## M5 - terminal UX
 
@@ -97,8 +97,17 @@ binary on Windows 11 (amd64).
   `internal/pkgmgr/registry.go`, to avoid an import cycle between the adapter
   interface and its implementations.
 - Passphrase mode is `secrets.passphrase = true` plus `DOTCTL_AGE_PASSWORD`.
+  When the variable is unset, an interactive terminal prompts without echo.
   age has no textual scrypt *recipient*, so there is nothing to store.
+- The OS keyring stores only the age identity, under service `dotctl` and
+  account `age-identity`. On Linux it is reached through `secret-tool`; when
+  that binary is absent the keyring source is simply unavailable.
 - The vault plaintext is a flat TOML map (`token = "..."`), not nested tables.
 - `--dry-run` opens `state.json` read-only (no lock) so drift is still reported.
 - Identity-file permission checks are skipped on Windows because Go reports
   mode `0666` for every file there; the profile ACL is inherited instead.
+- The Windows resource object is produced by `internal/rsrcgen` instead of the
+  external `rsrc` tool, so builds need no network or extra binary. The
+  generated `.syso` files are checked in and verified in CI.
+- `testscript` and `testcontainers-go` are test-only dependencies; the runtime
+  binary does not link either.

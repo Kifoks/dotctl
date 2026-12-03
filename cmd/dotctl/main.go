@@ -11,7 +11,13 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+// run is main without the os.Exit call, so testscript can invoke the real
+// command tree in-process.
+func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	os.Exit(cli.Execute(ctx, os.Args[1:], os.Stdout, os.Stderr, os.Stdin))
+	return cli.Execute(ctx, os.Args[1:], os.Stdout, os.Stderr, os.Stdin)
 }

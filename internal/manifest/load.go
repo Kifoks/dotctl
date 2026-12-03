@@ -54,7 +54,7 @@ func Parse(data []byte) (*Manifest, error) {
 	case m.Schema > SchemaVersion:
 		return nil, fmt.Errorf("manifest: schema %d is newer than this dotctl supports (%d); upgrade dotctl", m.Schema, SchemaVersion)
 	case m.Schema < SchemaVersion:
-		return nil, fmt.Errorf("manifest: schema %d is too old; run `dotctl manifest migrate` (not yet implemented)", m.Schema)
+		return nil, fmt.Errorf("manifest: schema %d is too old; run `dotctl manifest migrate`", m.Schema)
 	}
 	if err := m.Validate(); err != nil {
 		return nil, err

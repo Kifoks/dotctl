@@ -1,0 +1,44 @@
+name: integration
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-containers:
+    name: Linux container suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: verify Docker is available
+        run: docker info
+      - name: testcontainers suite
+        run: go test -tags integration ./internal/integration -v -count=1
+
+  linux-toolchain:
+    name: Ubuntu ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ubuntu:22.04, ubuntu:24.04, debian:12, fedora:41]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: apply inside ${{ matrix.image }}
+        env:
+          DOTCTL_INTEGRATION_IMAGE: ${{ matrix.image }}
+        run: go test -tags integration ./internal/integration -v -count=1

@@ -1,0 +1,30 @@
+# apply writes the target and a second apply is a no-op.
+env HOME=$WORK/home
+env USERPROFILE=$WORK/home
+env APPDATA=$WORK/appdata
+env LOCALAPPDATA=$WORK/localappdata
+env XDG_CONFIG_HOME=$WORK/xdg-config
+env XDG_STATE_HOME=$WORK/xdg-state
+env XDG_CACHE_HOME=$WORK/xdg-cache
+mkdir $WORK/home $WORK/appdata $WORK/localappdata
+mkdir $WORK/xdg-config $WORK/xdg-state $WORK/xdg-cache
+mkdir $WORK/repo $WORK/repo/git
+
+dotctl apply --repo $WORK/repo --state-dir $WORK/state --yes --no-color
+exists $WORK/home/.gitconfig
+
+dotctl apply --repo $WORK/repo --state-dir $WORK/state --yes --no-color
+stdout 'Already up to date'
+
+-- repo/manifest.toml --
+schema = 1
+
+[[dotfiles]]
+id = "gitconfig"
+source = "git/gitconfig"
+target = "${HOME}/.gitconfig"
+link = "copy"
+mode = "0644"
+-- repo/git/gitconfig --
+[user]
+	name = Test
