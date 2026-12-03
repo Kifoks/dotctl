@@ -1,3 +1,5 @@
+version: "2"
+
 run:
   timeout: 5m
 
@@ -8,20 +10,21 @@ linters:
     - errcheck
     - ineffassign
     - unused
+    - forbidigo
+  settings:
+    forbidigo:
+      forbid:
+        - pattern: '^os\.(MkdirAll|WriteFile|Symlink|Link|Rename|RemoveAll)$'
+          msg: "use internal/fs instead of os directly (dry-run depends on it)"
+      analyze-types: true
+  exclusions:
+    rules:
+      - path: internal/fs/
+        linters: [forbidigo]
+      - path: _test\.go
+        linters: [errcheck, forbidigo]
+
+formatters:
+  enable:
     - gofmt
     - goimports
-    - forbidigo
-
-linters-settings:
-  forbidigo:
-    forbid:
-      - p: ^os\.(MkdirAll|WriteFile|Symlink|Link|Rename|RemoveAll)$
-        msg: "use internal/fs instead of os directly (dry-run depends on it)"
-    analyze-types: true
-
-issues:
-  exclude-rules:
-    - path: internal/fs/
-      linters: [forbidigo]
-    - path: _test\.go
-      linters: [errcheck, forbidigo]

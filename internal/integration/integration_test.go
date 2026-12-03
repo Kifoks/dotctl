@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 const manifestBody = `schema = 1
@@ -161,7 +162,7 @@ func writeFixture(t *testing.T, dir string) {
 
 func execIn(t *testing.T, ctx context.Context, c testcontainers.Container, cmd ...string) (int, string) {
 	t.Helper()
-	code, r, err := c.Exec(ctx, cmd)
+	code, r, err := c.Exec(ctx, cmd, tcexec.Multiplexed())
 	if err != nil {
 		t.Fatalf("exec %v: %v", cmd, err)
 	}
