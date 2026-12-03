@@ -70,19 +70,20 @@ winget:
       email: bot@goreleaser.com
     skip_upload: "{{ if not .Env.WINGET_TOKEN }}true{{ end }}"
 
-scoop:
-  bucket:
-    owner: Kifoks
-    name: scoop-bucket
-    branch: main
-    token: "{{ .Env.SCOOP_TOKEN }}"
-  commit_author:
-    name: goreleaserbot
-    email: bot@goreleaser.com
-  homepage: "https://github.com/Kifoks/dotctl"
-  description: "Declarative dotfiles and system packages from one manifest"
-  license: MIT
-  skip_upload: "{{ if not .Env.SCOOP_TOKEN }}true{{ end }}"
+scoops:
+  - name: dotctl
+    homepage: "https://github.com/Kifoks/dotctl"
+    description: "Declarative dotfiles and system packages from one manifest"
+    license: MIT
+    commit_author:
+      name: goreleaserbot
+      email: bot@goreleaser.com
+    repository:
+      owner: Kifoks
+      name: scoop-bucket
+      branch: main
+      token: "{{ .Env.SCOOP_TOKEN }}"
+    skip_upload: "{{ if not .Env.SCOOP_TOKEN }}true{{ end }}"
 
 changelog:
   sort: asc
