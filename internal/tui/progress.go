@@ -58,7 +58,7 @@ func (p *Progress) Update(current int, item string) {
 	p.current = current
 	line := p.render(item)
 	// Clear the previous, possibly longer, line before drawing.
-	fmt.Fprintf(p.out, "\r%s\r%s", strings.Repeat(" ", p.lastWidth()), line)
+	_, _ = fmt.Fprintf(p.out, "\r%s\r%s", strings.Repeat(" ", p.lastWidth()), line)
 	p.started = true
 }
 
@@ -68,7 +68,7 @@ func (p *Progress) Finish() {
 	if !p.Enabled() || !p.started {
 		return
 	}
-	fmt.Fprintf(p.out, "\r%s\r%s\n", strings.Repeat(" ", p.lastWidth()), p.render(""))
+	_, _ = fmt.Fprintf(p.out, "\r%s\r%s\n", strings.Repeat(" ", p.lastWidth()), p.render(""))
 }
 
 // lastWidth bounds the clear-line padding. A rough terminal width is enough;

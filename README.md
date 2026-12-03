@@ -311,8 +311,10 @@ Paths are resolved strictly for Linux and Windows. macOS is not supported.
 | `dotctl apply --check` | Exits 1 when changes are pending (for scripts) | yes |
 | `dotctl status` | Says what is out of date | yes |
 | `dotctl doctor` | Checks the machine: paths, links, package managers, keys, git | yes |
+| `dotctl edit <id>` | Opens one entry's repo source in `$VISUAL`/`$EDITOR`; `--apply` previews and applies it | edits the repo |
 | `dotctl manifest validate` | Older fail-fast manifest check | yes |
 | `dotctl manifest fmt` | Rewrites `manifest.toml` in tidy order | yes |
+| `dotctl manifest migrate` | Upgrades `manifest.toml` to the current schema (keeps a `.bak`) | rewrites the manifest |
 | `dotctl profile list` / `use` | Shows or switches profiles | yes |
 | `dotctl backup list` / `restore` / `prune` | Manages backups | yes |
 | `dotctl secret ...` | Makes keys, encrypts files, edits the vault | careful |
@@ -400,8 +402,20 @@ machine github.com
 passphrase = true
 ```
 
-Then export `DOTCTL_AGE_PASSWORD` before running dotctl. It never prompts, so
-scripts and CI keep working.
+Then export `DOTCTL_AGE_PASSWORD` before running dotctl. Without it, dotctl
+prompts on an interactive terminal (input is not echoed). Non-interactive runs
+such as scripts and CI must set the variable.
+
+### Keeping the key in the OS keyring
+
+```sh
+dotctl secret keygen --keyring
+```
+
+This stores the private identity in Windows Credential Manager or, on Linux,
+the Secret Service through `secret-tool` (from `libsecret`). Later runs find it
+automatically; set `DOTCTL_AGE_KEY` or `identity_file` only when you prefer a
+file or an environment variable.
 
 ### Rules that keep you safe
 

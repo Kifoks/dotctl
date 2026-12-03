@@ -34,6 +34,54 @@ checksum:
 sboms:
   - artifacts: archive
 
+signs:
+  - cmd: cosign
+    signature: "${artifact}.sig"
+    certificate: "${artifact}.pem"
+    args:
+      - sign-blob
+      - "--yes"
+      - "--output-signature=${signature}"
+      - "--output-certificate=${certificate}"
+      - "${artifact}"
+    artifacts: checksum
+    output: true
+
+winget:
+  - name: dotctl
+    publisher: Kifoks
+    publisher_url: "https://github.com/Kifoks"
+    license: MIT
+    short_description: "Declarative dotfiles and system packages from one manifest"
+    description: >-
+      dotctl manages dotfiles and system packages from a single manifest.
+      Secrets are encrypted with age. Linux and Windows only.
+    package_identifier: Kifoks.dotctl
+    homepage: "https://github.com/Kifoks/dotctl"
+    repository:
+      owner: Kifoks
+      name: winget-pkgs
+      branch: master
+      token: "{{ .Env.WINGET_TOKEN }}"
+    commit_author:
+      name: goreleaserbot
+      email: bot@goreleaser.com
+    skip_upload: "{{ if not .Env.WINGET_TOKEN }}true{{ end }}"
+
+scoop:
+  bucket:
+    owner: Kifoks
+    name: scoop-bucket
+    branch: main
+    token: "{{ .Env.SCOOP_TOKEN }}"
+  commit_author:
+    name: goreleaserbot
+    email: bot@goreleaser.com
+  homepage: "https://github.com/Kifoks/dotctl"
+  description: "Declarative dotfiles and system packages from one manifest"
+  license: MIT
+  skip_upload: "{{ if not .Env.SCOOP_TOKEN }}true{{ end }}"
+
 changelog:
   sort: asc
   filters:

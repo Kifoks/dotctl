@@ -120,6 +120,15 @@ type Keyring struct {
 	AllowInsecure bool
 	// LookupEnv is injectable for tests; defaults to os.LookupEnv.
 	LookupEnv func(string) (string, bool)
+	// CredStore overrides the OS keyring backend (tests). Nil uses the
+	// platform default; set DisableKeyring to skip it entirely.
+	CredStore CredStore
+	// DisableKeyring skips the OS keyring even when one is available.
+	DisableKeyring bool
+	// KeyringService and KeyringAccount select the keyring entry. Empty values
+	// use KeyringService and KeyringAccount.
+	KeyringService string
+	KeyringAccount string
 }
 
 // Identities resolves identities in this order:
@@ -127,7 +136,8 @@ type Keyring struct {
 //  1. DOTCTL_AGE_KEY (inline)
 //  2. DOTCTL_AGE_KEY_FILE
 //  3. the configured identity file
-//  4. the master password (scrypt)
+//  4. the OS keyring (Windows Credential Manager / Secret Service)
+//  5. the master password (scrypt)
 //
 // All failures are reported together so the user can see every attempted
 // source at once.
@@ -167,6 +177,27 @@ func (k *Keyring) Identities(ctx context.Context, f fs.FS) ([]age.Identity, erro
 		attempts = append(attempts, fmt.Sprintf("identity_file %s: %v", k.IdentityFile, err))
 	}
 
+	if store := k.credStore(); store != nil {
+		service, account := k.KeyringService, k.KeyringAccount
+		if service == "" {
+			service = KeyringService
+		}
+		if account == "" {
+			account = KeyringAccount
+		}
+		secret, err := store.Get(ctx, service, account)
+		switch {
+		case err == nil && strings.TrimSpace(secret) != "":
+			ids, perr := age.ParseIdentities(strings.NewReader(secret))
+			if perr == nil && len(ids) > 0 {
+				return ids, nil
+			}
+			attempts = append(attempts, fmt.Sprintf("keyring (%s): %v", store.Name(), perr))
+		case err != nil && !errors.Is(err, ErrCredentialNotFound):
+			attempts = append(attempts, fmt.Sprintf("keyring (%s): %v", store.Name(), err))
+		}
+	}
+
 	if k.Password != "" {
 		id, err := age.NewScryptIdentity(k.Password)
 		if err == nil {
@@ -180,6 +211,17 @@ func (k *Keyring) Identities(ctx context.Context, f fs.FS) ([]age.Identity, erro
 			ErrNoIdentities, EnvKey, EnvKeyFile)
 	}
 	return nil, fmt.Errorf("%w: %s", ErrNoIdentities, strings.Join(attempts, "; "))
+}
+
+// credStore returns the configured backend, the platform default, or nil.
+func (k *Keyring) credStore() CredStore {
+	if k.DisableKeyring {
+		return nil
+	}
+	if k.CredStore != nil {
+		return k.CredStore
+	}
+	return DefaultCredStore()
 }
 
 // ScryptRecipient builds a password-based recipient.

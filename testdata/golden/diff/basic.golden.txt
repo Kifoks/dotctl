@@ -1,0 +1,13 @@
+--- a/.config/app.conf
++++ b/.config/app.conf
+@@ -1,8 +1,8 @@
+ alpha
+ bravo
+-charlie
++CHARLIE
+ delta
+ echo
+ foxtrot
+ golf
+-hotel
++HOTEL

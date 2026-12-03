@@ -21,13 +21,32 @@ func newSecretCmd(cfg *Config) *cobra.Command {
 	}
 
 	var keyOut string
+	var keyringStore bool
 	keygen := &cobra.Command{
 		Use:   "keygen",
 		Short: "Generate an age keypair",
+		Long: "Generate an age keypair. With --out the private key is written to a\n" +
+			"file with mode 0600; with --keyring it is stored in the OS keyring\n" +
+			"(Windows Credential Manager or the Linux Secret Service) instead.",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if keyOut != "" && keyringStore {
+				return cryptoErr("use --out or --keyring, not both")
+			}
 			key, err := crypto.GenerateKey()
 			if err != nil {
 				return cryptoErr("%v", err)
+			}
+			if keyringStore {
+				store := cfg.credStore()
+				if store == nil {
+					return cryptoErr("no OS keyring available on this platform")
+				}
+				if err := store.Set(cmd.Context(), crypto.KeyringService, crypto.KeyringAccount, key.Identity); err != nil {
+					return cryptoErr("%v", err)
+				}
+				cfg.successf("stored the identity in %s", store.Name())
+				cfg.infof("recipient: %s", key.Recipient)
+				return nil
 			}
 			if keyOut == "" {
 				cfg.printf("# recipient: %s\n", key.Recipient)
@@ -52,6 +71,7 @@ func newSecretCmd(cfg *Config) *cobra.Command {
 		},
 	}
 	keygen.Flags().StringVar(&keyOut, "out", "", "identity file to create")
+	keygen.Flags().BoolVar(&keyringStore, "keyring", false, "store the identity in the OS keyring instead of a file")
 
 	var outFile string
 	encrypt := &cobra.Command{
@@ -83,7 +103,7 @@ func newSecretCmd(cfg *Config) *cobra.Command {
 			if err != nil {
 				return cryptoErr("%v", err)
 			}
-			dst := src
+			var dst path.AbsPath
 			if outFile != "" {
 				if dst, err = cfg.resolveFileArg(ctx, outFile); err != nil {
 					return err
@@ -267,7 +287,7 @@ func readSecretValue(ctx context.Context, cfg *Config, value, valueFile string, 
 	if value == "" {
 		return "", cryptoErr("the secret value is empty; nothing was stored")
 	}
-	fmt.Fprintln(cfg.Err, "warning: --value exposes the secret in the process list and shell history; use --stdin or --value-file next time")
+	_, _ = fmt.Fprintln(cfg.Err, "warning: --value exposes the secret in the process list and shell history; use --stdin or --value-file next time")
 	return value, nil
 }
 

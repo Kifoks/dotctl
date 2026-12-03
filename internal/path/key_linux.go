@@ -12,6 +12,3 @@ func (a AbsPath) Native() string { return string(a) }
 // Extended returns a form usable for paths beyond legacy limits. Linux has no
 // such limit, so this is the native form.
 func (a AbsPath) Extended() string { return string(a) }
-
-// needsExtended reports whether the path exceeds conservative limits.
-func needsExtended(a AbsPath) bool { return false }

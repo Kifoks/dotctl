@@ -1,0 +1,25 @@
+schema = 1
+name = "golden"
+default_profile = "personal"
+
+[settings]
+backup_keep = 5
+link_strategy = "copy"
+
+[[dotfiles]]
+id = "gitconfig"
+source = "git/gitconfig"
+target = "${HOME}/.gitconfig"
+mode = "0644"
+tags = ["git", "shell"]
+
+[[dotfiles]]
+source = "nvim/init.lua"
+target = "${HOME}/.config/nvim/init.lua"
+templated = true
+
+[packages.apt]
+packages = ["git", "neovim"]
+
+[profiles.personal.variables]
+email = "me@example.com"

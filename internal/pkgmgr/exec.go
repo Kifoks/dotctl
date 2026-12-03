@@ -56,19 +56,3 @@ func truncate(s string, n int) string {
 	}
 	return s[:n] + "…"
 }
-
-// versionOf runs "<name> --version" and returns the first line.
-func versionOf(ctx context.Context, ex Execer, name string) (string, error) {
-	out, stderr, err := ex.Run(ctx, "", nil, name, "--version")
-	if err != nil {
-		return "", commandError(name, []string{"--version"}, out, stderr, err)
-	}
-	line := strings.TrimSpace(string(out))
-	if line == "" {
-		line = strings.TrimSpace(string(stderr))
-	}
-	if i := strings.IndexByte(line, '\n'); i >= 0 {
-		line = line[:i]
-	}
-	return line, nil
-}

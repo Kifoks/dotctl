@@ -1,9 +1,12 @@
 BINARY := .dist/dotctl
 GOFLAGS := -trimpath
 
-.PHONY: build test test-race cross lint fmt vet clean
+.PHONY: build test test-race cross lint fmt vet clean resources
 
-build:
+resources:
+	go generate ./cmd/dotctl
+
+build: resources
 	CGO_ENABLED=0 go build $(GOFLAGS) -o $(BINARY) ./cmd/dotctl
 
 test:

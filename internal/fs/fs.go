@@ -77,6 +77,8 @@ type DirEntry struct {
 type WalkFunc func(p path.AbsPath, info FileInfo, err error) error
 
 // SkipDir is returned by a WalkFunc to skip the current directory's contents.
+//
+//nolint:staticcheck // the name deliberately mirrors io/fs.SkipDir.
 var SkipDir = errors.New("skip this directory")
 
 // WriteOptions controls a file write.

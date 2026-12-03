@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"os"
 	"strings"
 
@@ -58,9 +57,6 @@ func IsBinary(data []byte) bool {
 	}
 	return false
 }
-
-// errMissingSource is returned when a template or source file is absent.
-var errMissingSource = errors.New("source file missing")
 
 // osFileMode formats a mode as "0644".
 func osFileMode(m os.FileMode) string {

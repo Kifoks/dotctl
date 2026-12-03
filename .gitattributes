@@ -1,0 +1,10 @@
+# Normalise text files to LF on every platform. Golden files and txtar
+# fixtures are compared byte-for-byte, so a Windows checkout must not rewrite
+# them to CRLF.
+* text=auto eol=lf
+
+# Build artifacts and binary resources.
+*.syso binary
+*.exe binary
+*.png binary
+*.gif binary

@@ -34,5 +34,3 @@ func (a AbsPath) Extended() string {
 	}
 	return `\\?\` + n
 }
-
-func needsExtended(a AbsPath) bool { return len(a.Native()) >= longPathThreshold }

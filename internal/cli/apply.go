@@ -140,7 +140,7 @@ func runApply(ctx context.Context, cfg *Config, f *applyFlags) error {
 			return hint(exitErr(1, "%v", err),
 				"check that the state directory is writable, or pass --state-dir PATH")
 		}
-		defer store.Close()
+		defer func() { _ = store.Close() }()
 		eng.State = store
 		eng.Backup = apply.NewBackup(cfg.fsys, dir.Join("backups"))
 	}
