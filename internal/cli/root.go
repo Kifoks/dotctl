@@ -626,7 +626,7 @@ func (c *Config) confirm(ctx context.Context, prompt string) bool {
 			c.warn("%v", err)
 		}
 	}
-	fmt.Fprintf(c.Out, "%s [y/N] ", prompt)
+	_, _ = fmt.Fprintf(c.Out, "%s [y/N] ", prompt)
 	reader := bufio.NewReader(c.In)
 	line, err := reader.ReadString('\n')
 	if err != nil && line == "" {
@@ -650,7 +650,7 @@ func (c *Config) confirmFirstApply(ctx context.Context, prompt string) bool {
 			c.warn("%v", err)
 		}
 	}
-	fmt.Fprintf(c.Out, "%s [Y/n] ", prompt)
+	_, _ = fmt.Fprintf(c.Out, "%s [Y/n] ", prompt)
 	reader := bufio.NewReader(c.In)
 	line, err := reader.ReadString('\n')
 	if err != nil && line == "" {
@@ -662,7 +662,7 @@ func (c *Config) confirmFirstApply(ctx context.Context, prompt string) bool {
 }
 
 func (c *Config) printf(format string, args ...any) {
-	fmt.Fprintf(c.Out, format, args...)
+	_, _ = fmt.Fprintf(c.Out, format, args...)
 }
 
 func (c *Config) warn(format string, args ...any) {

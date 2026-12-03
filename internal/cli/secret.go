@@ -287,7 +287,7 @@ func readSecretValue(ctx context.Context, cfg *Config, value, valueFile string, 
 	if value == "" {
 		return "", cryptoErr("the secret value is empty; nothing was stored")
 	}
-	fmt.Fprintln(cfg.Err, "warning: --value exposes the secret in the process list and shell history; use --stdin or --value-file next time")
+	_, _ = fmt.Fprintln(cfg.Err, "warning: --value exposes the secret in the process list and shell history; use --stdin or --value-file next time")
 	return value, nil
 }
 

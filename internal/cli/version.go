@@ -31,8 +31,8 @@ func newVersionCmd(cfg *Config) *cobra.Command {
 				})
 			}
 			if cfg.ui().Plain() {
-				fmt.Fprintln(cfg.Out, version.String())
-				fmt.Fprintf(cfg.Out, "os=%s arch=%s\n", cfg.platform().OS(), cfg.platform().Arch())
+				_, _ = fmt.Fprintln(cfg.Out, version.String())
+				_, _ = fmt.Fprintf(cfg.Out, "os=%s arch=%s\n", cfg.platform().OS(), cfg.platform().Arch())
 				return nil
 			}
 			cfg.title("dotctl")

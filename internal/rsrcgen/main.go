@@ -57,21 +57,21 @@ func main() {
 	flag.Parse()
 
 	if *manifestPath == "" || *out == "" {
-		fmt.Fprintln(os.Stderr, "usage: rsrcgen -manifest FILE -arch amd64|arm64 -o OUTPUT")
+		_, _ = fmt.Fprintln(os.Stderr, "usage: rsrcgen -manifest FILE -arch amd64|arm64 -o OUTPUT")
 		os.Exit(2)
 	}
 	manifest, err := os.ReadFile(*manifestPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "rsrcgen: read manifest: %v\n", err)
+		_, _ = fmt.Fprintf(os.Stderr, "rsrcgen: read manifest: %v\n", err)
 		os.Exit(1)
 	}
 	obj, err := buildObject(manifest, *arch)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "rsrcgen: %v\n", err)
+		_, _ = fmt.Fprintf(os.Stderr, "rsrcgen: %v\n", err)
 		os.Exit(1)
 	}
 	if err := os.WriteFile(*out, obj, 0o644); err != nil {
-		fmt.Fprintf(os.Stderr, "rsrcgen: write %s: %v\n", *out, err)
+		_, _ = fmt.Fprintf(os.Stderr, "rsrcgen: write %s: %v\n", *out, err)
 		os.Exit(1)
 	}
 }

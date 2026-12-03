@@ -113,9 +113,9 @@ func runValidate(ctx context.Context, cfg *Config) error {
 				line += fmt.Sprintf(":%d", is.Column)
 			}
 		}
-		fmt.Fprintf(cfg.Err, "%s%s: %s\n", name, line, is.String())
+		_, _ = fmt.Fprintf(cfg.Err, "%s%s: %s\n", name, line, is.String())
 	}
-	fmt.Fprintf(cfg.Err, "%s: %d problem(s) found\n", name, len(issues))
+	_, _ = fmt.Fprintf(cfg.Err, "%s: %d problem(s) found\n", name, len(issues))
 	return &ExitError{Code: 1, Err: fmt.Errorf("%d problem(s) found in %s", len(issues), name)}
 }
 
