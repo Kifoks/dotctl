@@ -121,7 +121,7 @@ func editEncrypted(ctx context.Context, cfg *Config, r *manifest.Resolved, entry
 		return exitErr(1, "edit: create temporary file: %v", err)
 	}
 	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer func() { _ = os.Remove(tmpName) }()
 	if _, err := tmp.Write(plain); err != nil {
 		_ = tmp.Close()
 		return exitErr(1, "edit: write temporary file: %v", err)

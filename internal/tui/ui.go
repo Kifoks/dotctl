@@ -104,30 +104,30 @@ func (u *UI) Info(format string, args ...any) {
 func (u *UI) Warn(format string, args ...any) {
 	message := fmt.Sprintf(format, args...)
 	if u.Plain() {
-		fmt.Fprintf(u.Err, "warning: %s\n", message)
+		_, _ = fmt.Fprintf(u.Err, "warning: %s\n", message)
 		return
 	}
-	fmt.Fprintf(u.Err, "%s %s\n", u.Styles.Paint(KindWarning, IconWarning), u.Styles.Yellow(message))
+	_, _ = fmt.Fprintf(u.Err, "%s %s\n", u.Styles.Paint(KindWarning, IconWarning), u.Styles.Yellow(message))
 }
 
 // Error prints a red error to stderr.
 func (u *UI) Error(format string, args ...any) {
 	message := fmt.Sprintf(format, args...)
 	if u.Plain() {
-		fmt.Fprintf(u.Err, "error: %s\n", message)
+		_, _ = fmt.Fprintf(u.Err, "error: %s\n", message)
 		return
 	}
-	fmt.Fprintf(u.Err, "%s %s\n", u.Styles.Paint(KindError, IconError), u.Styles.Red(message))
+	_, _ = fmt.Fprintf(u.Err, "%s %s\n", u.Styles.Paint(KindError, IconError), u.Styles.Red(message))
 }
 
 // Detail prints an indented secondary line.
 func (u *UI) Detail(format string, args ...any) {
 	message := fmt.Sprintf(format, args...)
 	if u.Plain() {
-		fmt.Fprintf(u.Out, "  %s\n", message)
+		_, _ = fmt.Fprintf(u.Out, "  %s\n", message)
 		return
 	}
-	fmt.Fprintf(u.Out, "  %s\n", u.Styles.Muted(message))
+	_, _ = fmt.Fprintf(u.Out, "  %s\n", u.Styles.Muted(message))
 }
 
 // StatusLine renders one labelled status line. Plain output keeps the classic
@@ -149,9 +149,9 @@ func (u *UI) StatusLine(kind Kind, label, detail string) string {
 // Title prints a command heading followed by a separator.
 func (u *UI) Title(text string) {
 	if u.Plain() {
-		fmt.Fprintln(u.Out, text)
+		_, _ = fmt.Fprintln(u.Out, text)
 		return
 	}
-	fmt.Fprintln(u.Out, u.Styles.Title(text))
-	fmt.Fprintln(u.Out, u.Styles.Rule(len([]rune(text))))
+	_, _ = fmt.Fprintln(u.Out, u.Styles.Title(text))
+	_, _ = fmt.Fprintln(u.Out, u.Styles.Rule(len([]rune(text))))
 }

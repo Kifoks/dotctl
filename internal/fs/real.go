@@ -197,7 +197,7 @@ func (r *RealFS) WriteFile(ctx context.Context, p path.AbsPath, data []byte, opt
 		return err
 	}
 	if err := os.Rename(tmp, native); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	return nil
