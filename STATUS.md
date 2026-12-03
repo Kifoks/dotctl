@@ -62,7 +62,7 @@ binary on Windows 11 (amd64).
 | --- | --- |
 | Unit tests (path, fs, dry-run, manifest, apply, backups, crypto, template, scan) | done |
 | Cross-compile linux/windows amd64/arm64 | done (`make cross`) |
-| CI workflow (lint, test, cross-compile) | added; includes testscript, Windows integration, gitleaks; first GitHub run pending |
+| CI workflow (lint, test, cross-compile) | green on GitHub (linux + windows, testscript, Windows integration, gitleaks) |
 | Release workflow (goreleaser, cosign, SBOM, winget/scoop) | added; first tagged run pending |
 | `testcontainers-go` Linux integration suite | done (Ubuntu 22.04/24.04, Debian 12; skips without Docker) |
 | `windows-latest` integration matrix (symlink on/off, long paths) | long paths + real-FS link strategies done; symlink-disabled path needs a non-admin/self-hosted runner |
