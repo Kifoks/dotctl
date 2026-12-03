@@ -23,7 +23,9 @@ builds:
     mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
-  - formats: [tar.gz]
+  # Linux ships both a tarball and a zip; Windows ships a zip containing the
+  # .exe. Every archive is self-contained and static.
+  - formats: [tar.gz, zip]
     format_overrides:
       - goos: windows
         formats: [zip]

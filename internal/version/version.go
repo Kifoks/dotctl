@@ -5,7 +5,7 @@ import "fmt"
 
 // These values are overridden at build time with -ldflags.
 var (
-	Version = "dev"
+	Version = "1.2.0-beta"
 	Commit  = "none"
 	Date    = "unknown"
 )

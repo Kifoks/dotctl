@@ -98,9 +98,9 @@ You can either download a pre-built binary or build it from source.
 
 ### Option 1: Pre-built binaries (Recommended)
 
-Download the latest `.zip` (for Windows) or `.tar.gz` (for Linux) archive from the [Releases page](https://github.com/Kifoks/dotctl/releases). Extract the executable and place it somewhere in your `PATH`.
+Download the latest `.zip` (for Windows) or `.zip`/`.tar.gz` (for Linux) archive from the [Releases page](https://github.com/Kifoks/dotctl/releases). The current release is **1.2.0-beta**. Extract the executable and place it somewhere in your `PATH`.
 
-> **Note:** The Windows binary is not signed with a commercial certificate. Windows SmartScreen may show a warning. Click **"More info"** and then **"Run anyway"**. You can verify the file's integrity using the provided `checksums.txt`.
+> **Note:** The Windows binary is not signed with a commercial certificate. Windows SmartScreen may show a warning. Click **"More info"** and then **"Run anyway"**. Releases include `checksums.txt`, a cosign signature and certificate, and SBOMs; verify the SHA-256 before running.
 
 ### Option 2: Build from source
 
@@ -549,8 +549,8 @@ trace.
 
 ## Safety and disclaimer
 
-**dotctl modifies and replaces files on your system.** It is early-stage
-software (alpha). Before using it:
+**dotctl modifies and replaces files on your system.** It is beta software.
+Before using it:
 
 - **Make your own backups first.** dotctl keeps its own backups, but they live
   in the same state folder and are not a substitute for a real backup.
