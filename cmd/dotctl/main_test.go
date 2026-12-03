@@ -9,9 +9,9 @@ import (
 
 // TestMain lets testscript re-execute this test binary as the dotctl command.
 func TestMain(m *testing.M) {
-	os.Exit(testscript.RunMain(m, map[string]func() int{
-		"dotctl": run,
-	}))
+	testscript.Main(m, map[string]func(){
+		"dotctl": func() { os.Exit(run()) },
+	})
 }
 
 // TestScripts runs the command-level .txtar suites in testdata/scripts.

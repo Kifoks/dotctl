@@ -31,7 +31,6 @@ type FS struct {
 	mu    sync.Mutex
 	nodes map[path.AbsPath]*node
 	now   time.Time
-	roots []path.AbsPath
 }
 
 var _ fs.FS = (*FS)(nil)

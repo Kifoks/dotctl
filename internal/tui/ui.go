@@ -84,20 +84,20 @@ func terminalWidth(w io.Writer) int {
 func (u *UI) Success(format string, args ...any) {
 	message := fmt.Sprintf(format, args...)
 	if u.Plain() {
-		fmt.Fprintln(u.Out, message)
+		_, _ = fmt.Fprintln(u.Out, message)
 		return
 	}
-	fmt.Fprintf(u.Out, "%s %s\n", u.Styles.Paint(KindSuccess, IconSuccess), u.Styles.Green(message))
+	_, _ = fmt.Fprintf(u.Out, "%s %s\n", u.Styles.Paint(KindSuccess, IconSuccess), u.Styles.Green(message))
 }
 
 // Info prints a cyan informational line.
 func (u *UI) Info(format string, args ...any) {
 	message := fmt.Sprintf(format, args...)
 	if u.Plain() {
-		fmt.Fprintln(u.Out, message)
+		_, _ = fmt.Fprintln(u.Out, message)
 		return
 	}
-	fmt.Fprintf(u.Out, "%s %s\n", u.Styles.Paint(KindInfo, IconArrow), u.Styles.Cyan(message))
+	_, _ = fmt.Fprintf(u.Out, "%s %s\n", u.Styles.Paint(KindInfo, IconArrow), u.Styles.Cyan(message))
 }
 
 // Warn prints a yellow warning to stderr.

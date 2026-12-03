@@ -38,14 +38,14 @@ func ReadPassword(in io.Reader, out io.Writer, prompt string) (string, error) {
 	)
 	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		// ReadPassword writes no newline of its own.
-		fmt.Fprint(out, prompt)
+		_, _ = fmt.Fprint(out, prompt)
 		raw, err = term.ReadPassword(int(f.Fd()))
-		fmt.Fprintln(out)
+		_, _ = fmt.Fprintln(out)
 		if err != nil {
 			return "", fmt.Errorf("%w: read terminal: %v", ErrNoPassword, err)
 		}
 	} else {
-		fmt.Fprint(out, prompt)
+		_, _ = fmt.Fprint(out, prompt)
 		line, rerr := bufio.NewReader(in).ReadString('\n')
 		if rerr != nil && line == "" {
 			if errors.Is(rerr, io.EOF) {

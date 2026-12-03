@@ -123,7 +123,7 @@ func editEncrypted(ctx context.Context, cfg *Config, r *manifest.Resolved, entry
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	if _, err := tmp.Write(plain); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return exitErr(1, "edit: write temporary file: %v", err)
 	}
 	if err := tmp.Close(); err != nil {

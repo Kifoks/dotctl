@@ -103,7 +103,7 @@ func newSecretCmd(cfg *Config) *cobra.Command {
 			if err != nil {
 				return cryptoErr("%v", err)
 			}
-			dst := src
+			var dst path.AbsPath
 			if outFile != "" {
 				if dst, err = cfg.resolveFileArg(ctx, outFile); err != nil {
 					return err

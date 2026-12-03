@@ -206,15 +206,15 @@ func (c *Config) printTopError(w io.Writer, err error) {
 	msg = prefix + " " + msg
 	u := tui.New(w, w, nil, c.NoColor || c.JSON)
 	if u.Plain() {
-		fmt.Fprintln(w, msg)
+		_, _ = fmt.Fprintln(w, msg)
 	} else {
-		fmt.Fprintf(w, "%s %s\n", u.Styles.Paint(tui.KindError, tui.IconError), u.Styles.Red(msg))
+		_, _ = fmt.Fprintf(w, "%s %s\n", u.Styles.Paint(tui.KindError, tui.IconError), u.Styles.Red(msg))
 	}
 	if c.Verbose >= 2 {
-		fmt.Fprint(w, verboseError(err))
+		_, _ = fmt.Fprint(w, verboseError(err))
 	}
 	if c.Verbose >= 3 {
-		fmt.Fprint(w, stackTrace())
+		_, _ = fmt.Fprint(w, stackTrace())
 	}
 }
 

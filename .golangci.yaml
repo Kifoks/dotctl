@@ -21,6 +21,8 @@ linters:
     rules:
       - path: internal/fs/
         linters: [forbidigo]
+      - path: internal/rsrcgen/
+        linters: [forbidigo]
       - path: _test\.go
         linters: [errcheck, forbidigo]
 
